@@ -1,22 +1,7 @@
-# Release Bundle Directory
+# Publishing the CPU model
 
-This directory holds the **trained, exported, calibrated, and frozen** CPU inference bundle.
+A release needs the real calibrated `frozen.json` and the matching fine-tuned `best.onnx`. The Docker build checks the graph digest and stops if it cannot prepare the trained model. No fallback encoder is used.
 
-> **Important (No untrained stand-ins):** No pretrained-only or randomly initialized weights are
-> bundled in Git. Until the trained bundle from Kaggle (or local training) is placed here,
-> `GET /health` returns HTTP `503` with an actionable error message rather than serving fake matches.
+After export and calibration, review distribution rights. If permitted, either explicitly stage `release/best.onnx` with `git add -f release/best.onnx` alongside the manifest or publish the unchanged graph at a stable anonymous HTTPS address and add that URL as `models.best.download_url` in `release/frozen.json`. Keep the exported digest unchanged. Never put credentials into a URL. Test the build from a clean clone without private files.
 
-Expected files after copying from Kaggle's `cv3_output_bundle.zip`:
-
-- `baseline.onnx` — frozen ImageNet ResNet-18 (FP32, self-contained single graph)
-- `best.onnx` — fine-tuned ResNet-18 (FP32, self-contained single graph, classifier head removed)
-- `model_manifest.json` — SHA-256 digests, preprocessing hash, and parity gate status
-- `frozen.json` — frozen calibration thresholds (`distance_limit`), active model pointer, split digest, and SHA-256 hashes verified at startup by `service/encoder.py`
-
-Market-1501 is research-only: verify distribution rights before hosting `best.onnx` publicly.
-If weights are hosted in a versioned public release, fetch them anonymously and check SHA-256
-with:
-
-```bash
-python release/fetch_weights.py --url <PUBLIC_URL> --sha256 <EXPECTED_SHA256> --out release/best.onnx
-```
+Retain `baseline.onnx` locally for the paired evaluation. The CPU service only needs the active graph. Rebuild with `docker compose up --build` after a release change. The stored embeddings are model-specific. Preserve any existing database before migration.

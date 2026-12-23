@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+from urllib.parse import urlsplit
 import sys
 import urllib.request
 from pathlib import Path
@@ -15,6 +17,29 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def prepare_release(directory: Path) -> int:
+    """Resolve only the calibrated production encoder when building the CPU image."""
+    manifest = directory / "frozen.json"
+    if not manifest.is_file():
+        raise RuntimeError("Missing release/frozen.json. Export and calibrate the trained model first.")
+    frozen = json.loads(manifest.read_text(encoding="utf-8"))
+    if frozen.get("active_model") != "best":
+        raise RuntimeError("The product requires the trained best model.")
+    entry = frozen["models"]["best"]
+    if entry["onnx_file"] != "best.onnx":
+        raise RuntimeError("Expected best.onnx in the release manifest.")
+    path = directory / "best.onnx"
+    digest = entry["onnx_sha256"]
+    if path.is_file():
+        if sha256_file(path) != digest:
+            raise RuntimeError("Bundled model checksum mismatch.")
+        return 0
+    url = entry.get("download_url", "")
+    if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
+        raise RuntimeError("Include release/best.onnx or set models.best.download_url to its public HTTPS URL.")
+    return main(["--url", url, "--sha256", digest, "--out", str(path)])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,4 +82,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(prepare_release(Path(__file__).parent) if sys.argv[1:] == ["--prepare"] else main())

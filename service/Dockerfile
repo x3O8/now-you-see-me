@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r /app/requirements-runtime.in
 COPY core /app/core
 COPY service /app/service
 COPY release /app/release
+RUN python /app/release/fetch_weights.py --prepare
 
 RUN mkdir -p /data && useradd --create-home --shell /bin/sh appuser \
     && chown -R appuser:appuser /app /data

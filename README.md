@@ -6,23 +6,23 @@ Enrol named targets (1–5 photos each) and search a new photo locally on CPU us
 
 **Environment:** CPU/RAM/OS: `pending` · Training GPU: `Kaggle T4/P100 (pending run)` · Model version: `pending (copy Kaggle release bundle into release/)`
 
-## Quickstart
+## Run on CPU
 
-1. Run training, export, calibration, and sealed evaluation on Kaggle using [`kaggle/cv3_kaggle_notebook.ipynb`](kaggle/cv3_kaggle_notebook.ipynb) (see [`kaggle/KAGGLE_GUIDE.md`](kaggle/KAGGLE_GUIDE.md)).
-2. Extract `cv3_output_bundle.zip` into the repo root so `release/frozen.json`, `release/best.onnx`, and `release/baseline.onnx` are in place.
-3. Launch locally on CPU:
+**Release pending.** This source snapshot lacks the calibrated model. Before submission, the author must [train and evaluate](kaggle/KAGGLE_GUIDE.md) and [publish the release](release/README.md). A prepared release starts from a clean clone with one command.
 
 ```bash
 docker compose up
 ```
 
-Open `http://127.0.0.1:8080`, or call the API directly:
+Open [the local page](http://127.0.0.1:8080) or try the API from the repository root.
 
 ```bash
 curl -fsS http://127.0.0.1:8080/health
-curl -fsS -F 'name=Blue mug' -F images=@samples/mug-a.jpg -F images=@samples/mug-b.jpg http://127.0.0.1:8080/targets
-curl -fsS -F image=@samples/mug-c.jpg http://127.0.0.1:8080/identify
+curl -fsS -F 'name=Coffee' -F images=@samples/coffee.png http://127.0.0.1:8080/targets
+curl -fsS -F image=@samples/horse.png http://127.0.0.1:8080/identify
 ```
+
+Exact search keeps every view and ranks each target by its closest view. This preserves unusual angles but increases the chance of an accidental match as the gallery grows. Cosine similarity is not a probability. A withheld sample may still match.
 
 ## Results
 
@@ -33,7 +33,7 @@ curl -fsS -F image=@samples/mug-c.jpg http://127.0.0.1:8080/identify
 
 `Rank-1` and `mAP` use the full official Market-1501 gallery (ignoring `-1`, retaining `0000`, excluding same-PID same-camera). `Strangers accepted` and `Known rejected` use the separate reduced open-set gallery (`k=3` diverse views per retained target, `250/750` hidden strangers, seed `44`). Thresholds, wrong accepted IDs, raw counts, and validation curves will be populated from `reports/final_results.json` and `reports/calibration_report.json` after the Kaggle run.
 
-> With `[N]` enrolled targets our chosen limit `[τ]` accepted `[a/U]` strangers and rejected `[b/K]` known probes. A stricter validation limit changed these to `[values on validation]`. The repeated failure pattern was `[observed cue]`. Our first vessel-specific change would be `[action]`.
+Codex assisted with training and evaluation checks, service fixes, packaging, documentation and tests. The walkthrough should explain the changes and how they were verified.
 
 ## Links
 
@@ -44,4 +44,4 @@ curl -fsS -F image=@samples/mug-c.jpg http://127.0.0.1:8080/identify
 - Walkthrough outline: [`docs/walkthrough_script.md`](docs/walkthrough_script.md)
 - Sample photos provenance: [`samples/README.md`](samples/README.md)
 - Release artifacts note: [`release/README.md`](release/README.md)
-- Tests: `python -m pytest -q`
+- Tests with Python 3.11 or 3.12 in an isolated environment: `python -m pip install -r requirements-dev.in -r requirements-train.in`, then `python -m pytest -q`

@@ -1,20 +1,14 @@
-# Sample Photos & Provenance
+# Shareable API fixtures
 
-Place **your own** (or explicitly openly licensed) object photos here for the live demo and `curl` quickstart.
+These files are unmodified from the scikit-image 0.24.0 wheel. [Source and attribution notes](https://github.com/scikit-image/scikit-image/blob/v0.24.0/skimage/data/_fetchers.py).
 
-> **Never place Market-1501 images, screenshots, or derived contact sheets in this folder or anywhere in Git.**
+| File | Source | Rights |
+|---|---|---|
+| coffee.png | Rachel Michetti, Pikolo Espresso Bar | CC0 |
+| clock_motion.png | Stefan van der Walt | Public domain |
+| rocket.jpg | SpaceX, DSCOVR launch | Public domain |
+| brick.png | CC0Textures, Bricks25 | CC0 |
+| grass.png | linolafett, Grass 01 | CC0 |
+| horse.png | Andreas Preuss, Openclipart | CC0 |
 
-Guide 01 §7 recommends including:
-- **At least 5 self-photographed objects**, with separate views per object (e.g. `mug-a.jpg`, `mug-b.jpg`, `mug-c.jpg` held out for testing).
-- **At least 1 withheld object** (never enrolled) to demonstrate `"decision": "new"` with closest alternatives.
-
-Example quickstart filenames expected by `README.md`:
-- `samples/mug-a.jpg`
-- `samples/mug-b.jpg`
-- `samples/mug-c.jpg`
-
-Record provenance below when you add photos:
-
-| File(s) | Object | Taken/licensed by | Split role | Notes |
-|---|---|---|---|---|
-| pending | pending | pending | enrol / probe / withheld | Add owned photos only |
+Enrol the first five separately. Submit coffee.png again to check the exact-image path, then horse.png as a withheld input. Inspect the decision and five distinct alternatives. The withheld input may be misidentified. These fixtures exercise upload and retrieval. They provide no cross-camera accuracy evidence. Use separate, original views for the live demonstration.

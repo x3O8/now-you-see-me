@@ -29,3 +29,4 @@ __pycache__/
 .venv/
 venv/
 README.md
+release/baseline.onnx
