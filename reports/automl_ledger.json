@@ -5,7 +5,7 @@
   "machine_shape": "NvidiaTeslaT4",
   "gpu_budget_hours": 25.0,
   "max_iterations": null,
-  "total_gpu_seconds_used": 5550.0,
+  "total_gpu_seconds_used": 8200.0,
   "poll_interval_minutes": 15,
   "sealed_official_test": true,
   "gcs_download_note": "storage.googleapis.com is unreachable from this remote VM proxy; metrics/JSON are read via stdout markers in kaggle.log from www.kaggle.com/api/v1/kernels/output. Binary release/best.onnx must be downloaded from Kaggle UI or pushed directly from Kaggle on the final run.",
@@ -25,15 +25,15 @@
     "note": "Prior manual Run 1 baseline (excluded from the 25h AutoML budget)."
   },
   "current_run": {
-    "run_id": "exp05_ibn_gem_cosface_p24",
-    "kernel_version": 4,
-    "config": "configs/exp05_ibn_gem_cosface_p24.yaml",
+    "run_id": "exp06_ibn_gem_pcb2",
+    "kernel_version": 5,
+    "config": "configs/exp06_ibn_gem_pcb2.yaml",
     "seed": 42,
-    "started_at_utc": "2026-12-23T21:32:23Z",
+    "started_at_utc": "2026-12-23T22:33:27Z",
     "status": "queued",
-    "hypothesis": "CosFace angular-margin head (s=30.0, m=0.25, FP32) on L2-normalized BNNeck features matching inference cosine geometry + P=24xK=4 PK batches (50% more hard negatives per update). Exact same 44.73 MB ONNX graph.",
+    "hypothesis": "ResNet-18-IBN-a + global & 2-stripe horizontal GeM part fusion (1536->512 Linear + BNNeck, ~47.9 MB ONNX) with auxiliary branch CE losses (w=0.75) for occlusion/part robustness, reverting to winning Linear CE + P=16xK=4.",
     "run_final": false,
-    "commit_sha": "251c56e"
+    "commit_sha": "9bb6229"
   },
   "best_run": {
     "run_id": "exp04_ibn_a_gem_120ep",
@@ -89,7 +89,7 @@
       "cpu_1t_p50_ms": 59.108,
       "cpu_2t_p50_ms": 51.872,
       "commit_sha": "86c6c77",
-      "diagnosis": "Huge jump vs Run 1 (+26.38 pts sel mAP, known_rej dropped 80.58% -> 34.63%). CE neared label-smoothing floor (~0.96), cosine triplet margin=0.3 had 52% dead hinges by ep 43."
+      "diagnosis": "Huge jump vs Run 1 (+26.38 pts sel mAP, known_rej dropped 80.58% -> 34.63%). Cosine triplet margin=0.3 had 52% dead hinges by ep 43."
     },
     {
       "run_id": "exp03_gem_eucsoft",
@@ -123,7 +123,7 @@
       "export_passed": true,
       "onnx_sha256_prefix": "3e45d9068725590a",
       "commit_sha": "7601afa",
-      "diagnosis": "GeM + pre-BN Euclidean soft-margin triplet cut cal known_rej nearly in half (34.63% -> 18.77%). RAM cache sped epochs 26.1s -> 18.5s. Still improving at ep 80."
+      "diagnosis": "GeM + pre-BN Euclidean soft-margin triplet cut cal known_rej nearly in half (34.63% -> 18.77%). RAM cache sped epochs 26.1s -> 18.5s."
     },
     {
       "run_id": "exp04_ibn_a_gem_120ep",
@@ -166,7 +166,48 @@
       "cpu_1t_p50_ms": 60.991,
       "cpu_2t_p50_ms": 59.683,
       "commit_sha": "8544f3b",
-      "diagnosis": "IBN-a + 120ep lifted sel mAP +1.19 pts to 88.29% (ep 115/120), widened d--d+ to 8.70, and hit 0.00% misID at 1% stranger budget (60.84% correct vs 11.00% Run 1). CPU ONNX overhead only +1.9ms (44.73 MB). Linear CE saturated near floor (1.011), motivating CosFace angular margin + larger PK batches."
+      "diagnosis": "IBN-a + 120ep lifted sel mAP +1.19 pts to 88.29% (ep 115/120), widened d--d+ to 8.70, and hit 0.00% misID at 1% stranger budget."
+    },
+    {
+      "run_id": "exp05_ibn_gem_cosface_p24",
+      "kernel_version": 4,
+      "config": "configs/exp05_ibn_gem_cosface_p24.yaml",
+      "seed": 42,
+      "status": "complete",
+      "started_at_utc": "2026-12-23T21:32:23Z",
+      "completed_detected_utc": "2026-12-23T22:30:52Z",
+      "train_seconds": 2470.92,
+      "estimated_gpu_seconds": 2650.0,
+      "epochs_completed": 118,
+      "best_epoch": 98,
+      "early_stopped": true,
+      "best_selection_map": 0.8768974981043081,
+      "best_selection_rank1": 0.94509,
+      "final_ce_loss": 1.0091,
+      "final_triplet_loss": 0.0085,
+      "final_active_hinge": 0.0,
+      "best_epoch_d_pos": 16.768,
+      "best_epoch_d_neg": 24.94,
+      "peak_vram_mb": 1198.53,
+      "cal_tau_5pct": 0.34302,
+      "cal_strangers_accepted": "7/148 (4.73%)",
+      "cal_known_rejected": "89/309 (28.80%)",
+      "cal_correct_id": "218/309 (70.55%)",
+      "cal_misid": "2/309 (0.65%)",
+      "cal_1pct_strangers_accepted": "1/148 (0.68%)",
+      "cal_1pct_known_rejected": "163/309 (52.75%)",
+      "cal_1pct_correct_id": "145/309 (46.93%)",
+      "cal_1pct_misid": "1/309 (0.32%)",
+      "cal_10pct_strangers_accepted": "14/148 (9.46%)",
+      "cal_10pct_known_rejected": "63/309 (20.39%)",
+      "cal_10pct_correct_id": "244/309 (78.96%)",
+      "cal_10pct_misid": "2/309 (0.65%)",
+      "export_max_feature_abs_err": 2.161e-7,
+      "export_top5_agreement": 1.0,
+      "export_passed": true,
+      "onnx_sha256_prefix": "ef2bf2d37d3a7ad0",
+      "commit_sha": "251c56e",
+      "diagnosis": "NOTE: A parallel edit dropped labels=labels in train.py, so exp05 ran NormSoftmax (s=30, m=0) + P=24 rather than true CosFace (m=0.25). Halved 5% misIDs (4->2) but lost 0.60 pts sel mAP and widened known_rej (20.06%->28.80%), likely due to fewer updates/ep (P=24 -> 88 vs 136) and slower epoch (21.0s). Bug fixed in 9bb6229 so true CosFace can be tested cleanly on P=16 in exp07."
     }
   ]
 }
