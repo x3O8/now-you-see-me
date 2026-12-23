@@ -1,0 +1,53 @@
+# CV-3 Run 2 — ResNet-18 Bag-of-Tricks configuration
+# Keeps the exact same ResNet-18 512-D CPU ONNX contract and preprocessing spec.
+# Upgrades vs configs/r18.yaml (Run 1: 51.19% R1 / 27.97% mAP in 73s on Kaggle T4):
+#   - Full backbone unfrozen from epoch 1 (no momentum-wiping mid-run rebuild)
+#   - last_stride=1 in layer4 (8x4 -> 16x8 spatial grid, zero extra parameters)
+#   - BNNeck (BatchNorm1d with frozen bias) decoupling triplet vs CE geometry
+#   - Label smoothing 0.1 + Random Erasing p=0.5 + mild ColorJitter
+#   - P=16, K=4 with passes_per_epoch=4 (~136 batches/ep ≈ full coverage of 9,464 fit imgs)
+#   - 5-epoch linear warmup -> cosine decay over 60 epochs (patience 10)
+# Hardware notes: Kaggle T4/P100 (~12-20 min estimated); 4 GB VRAM use p=8, k=4, passes_per_epoch=4.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/r18_bot
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 60
+  warmup_epochs: 5
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.5
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 10
+  use_amp: true
+  num_workers: 2
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

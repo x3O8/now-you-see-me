@@ -162,10 +162,25 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
         ckpt = torch.load(best_ckpt, map_location="cpu", weights_only=False)
         if ckpt.get("splits_manifest_digest") != split_digest:
             raise ValueError("Best checkpoint split digest mismatch. Re-train before export.")
-        backbone = build_resnet18_backbone(pretrained=False)
+        last_stride = int(ckpt.get("last_stride", 2))
+        use_bnneck = bool(ckpt.get("use_bnneck", False))
+        backbone = build_resnet18_backbone(pretrained=False, last_stride=last_stride)
         backbone.load_state_dict(ckpt["backbone_state"])
-        return EmbeddingWrapper(backbone), {
-            "source": "fine-tuned resnet18 (CE + batch-hard triplet)",
+        bnneck = None
+        if use_bnneck:
+            bnneck = torch.nn.BatchNorm1d(512)
+            bnneck_state = ckpt.get("bnneck_state")
+            if bnneck_state is None:
+                raise ValueError("Checkpoint has use_bnneck=True but missing bnneck_state.")
+            bnneck.load_state_dict(bnneck_state)
+        return EmbeddingWrapper(backbone, bnneck=bnneck), {
+            "source": (
+                "fine-tuned resnet18 BoT (BNNeck + label smoothing + batch-hard triplet)"
+                if use_bnneck
+                else "fine-tuned resnet18 (CE + batch-hard triplet)"
+            ),
+            "last_stride": last_stride,
+            "use_bnneck": use_bnneck,
             "checkpoint_epoch": int(ckpt.get("epoch", -1)),
             "selection_map": float(ckpt.get("selection_map", -1.0)),
             "selection_rank1": float(ckpt.get("selection_rank1", -1.0)),

@@ -1,0 +1,61 @@
+{
+  "seed": 42,
+  "rng": "numpy.random.default_rng",
+  "python_version": "3.13.16",
+  "numpy_version": "2.1.3",
+  "total_train_valid_files": 12936,
+  "non_positive_train_files_excluded": 0,
+  "positive_pids_total": 751,
+  "partition_pid_counts": {
+    "fit": 551,
+    "selection": 80,
+    "calibration": 120,
+    "validation": 200
+  },
+  "partition_image_counts": {
+    "fit": 9464,
+    "selection": 1408,
+    "calibration": 2064
+  },
+  "images_per_camera": {
+    "fit": {
+      "c1": 1492,
+      "c2": 1255,
+      "c3": 2003,
+      "c4": 665,
+      "c5": 1713,
+      "c6": 2336
+    },
+    "selection": {
+      "c1": 216,
+      "c2": 182,
+      "c3": 287,
+      "c4": 100,
+      "c5": 257,
+      "c6": 366
+    },
+    "calibration": {
+      "c1": 309,
+      "c2": 272,
+      "c3": 417,
+      "c4": 155,
+      "c5": 368,
+      "c6": 543
+    }
+  },
+  "unexpected_files": [
+    "Thumbs.db"
+  ],
+  "corrupt_files": [],
+  "duplicate_content_groups_count": 0,
+  "cross_partition_duplicate_hashes_count": 0,
+  "cross_partition_duplicate_examples": {},
+  "file_sha256": {
+    "fit.txt": "626a8865a5055131393b70b6813a3a00113586bdc841723e2bfd77407b6d3e80",
+    "selection.txt": "88e6bb80159ef7482bb71e0e9b38e9fb2bd997a88b073ce08e51fcebb52cc028",
+    "calibration.txt": "05e7a1b3775c9a63e30e592e84cfe1f8375a24a2ff6849a35a8224582f309fc0",
+    "validation.txt": "c7273bb412177e8f3f81b9027da82a5d17bba62b73eec6b765d55f027ba9441c"
+  },
+  "manifest_digest": "52540dbb12d57d2826733d4ea94c2d1c8fd9609cfb6edde41e895f89a2398a3e",
+  "query_and_test_accessed": false
+}

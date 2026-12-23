@@ -1,0 +1,66 @@
+{
+  "schema_version": "cv3-model-manifest-v1",
+  "splits_manifest_digest": "52540dbb12d57d2826733d4ea94c2d1c8fd9609cfb6edde41e895f89a2398a3e",
+  "preprocess_spec": {
+    "version": "cv3-r18-prep-v1",
+    "exif_transpose": true,
+    "color_mode": "RGB",
+    "resize_height": 256,
+    "resize_width": 128,
+    "interpolation": "PIL.Image.Resampling.BILINEAR",
+    "antialias": true,
+    "dtype": "float32",
+    "layout": "CHW",
+    "scale": "1/255.0",
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "note": "Fixed pedestrian aspect 256x128 (H x W). Distortion risk for wide objects."
+  },
+  "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+  "aggregation": "min_distance_per_target",
+  "distance_metric": "cosine_distance_1_minus_dot",
+  "models": {
+    "baseline": {
+      "model_version": "cv3-r18-baseline-b0c2a5bb87cb",
+      "onnx_file": "baseline.onnx",
+      "sha256": "b0c2a5bb87cb2cc76a59bb8002013f9ea5d9352b3b8c564bed12302c2bd17d28",
+      "size_bytes": 44698088,
+      "precision": "FP32",
+      "embedding_dim": 512,
+      "opset": 17,
+      "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+      "parity_passed": true,
+      "meta": {
+        "source": "torchvision.models.resnet18(IMAGENET1K_V1)",
+        "checkpoint": null,
+        "trained_epochs": 0
+      }
+    },
+    "best": {
+      "model_version": "cv3-r18-best-33bb0b307ddf",
+      "onnx_file": "best.onnx",
+      "sha256": "33bb0b307ddf9ded77558a0ded3d2339c0b1b8c0c2d68d9cb2bf51849ac82f1e",
+      "size_bytes": 44698088,
+      "precision": "FP32",
+      "embedding_dim": 512,
+      "opset": 17,
+      "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+      "parity_passed": true,
+      "meta": {
+        "source": "fine-tuned resnet18 (CE + batch-hard triplet)",
+        "checkpoint_epoch": 12,
+        "selection_map": 0.5752290355907943,
+        "selection_rank1": 0.7283236994219653,
+        "seed": 42
+      }
+    }
+  }
+}

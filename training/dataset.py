@@ -12,10 +12,12 @@ from typing import Iterator
 import numpy as np
 from PIL import Image, ImageOps
 
-# Guide 01 §4.2: parse training JPEG basenames matching ^(-?[0-9]+)_c([1-6])
+# Guide 01 §4.2: parse Market-1501 JPEG basenames matching ^(-?[0-9]+)_c([1-6])
 # followed by sequence, frame, and bbox index fields.
+# Note: Official Market-1501-v15.09.15 query (6 files) and bounding_box_test (18 files)
+# include a known double ".jpg.jpg" extension quirk (e.g. PID 1488).
 MARKET_FILENAME_RE = re.compile(
-    r"^(-?[0-9]+)_c([1-6])s([0-9]+)_([0-9]+)_([0-9]+)\.jpe?g$",
+    r"^(-?[0-9]+)_c([1-6])s([0-9]+)_([0-9]+)_([0-9]+)(?:\.jpg)?\.jpe?g$",
     re.IGNORECASE,
 )
 
@@ -178,11 +180,15 @@ class PKBatchSampler:
         p: int = 8,
         k: int = 4,
         seed: int = 42,
+        passes_per_epoch: int = 1,
     ) -> None:
         if p < 2 or k < 2:
             raise ValueError(f"PKBatchSampler requires p >= 2 and k >= 2, got p={p}, k={k}.")
+        if passes_per_epoch < 1:
+            raise ValueError(f"passes_per_epoch must be >= 1, got {passes_per_epoch}.")
         self.p = int(p)
         self.k = int(k)
+        self.passes_per_epoch = int(passes_per_epoch)
         self.rng = np.random.default_rng(seed)
         self.records = list(records)
 
@@ -253,38 +259,42 @@ class PKBatchSampler:
 
     def __len__(self) -> int:
         # Leftovers are reordered, never added to the eligible identity set.
-        return len(self.eligible_pid_to_indices) // self.p
+        return (len(self.eligible_pid_to_indices) // self.p) * self.passes_per_epoch
 
     def __iter__(self) -> Iterator[list[int]]:
-        pids = sorted(self.eligible_pid_to_indices.keys())
-        self.rng.shuffle(pids)
-
-        # Rotate leftover PIDs from previous epoch to the front (deduplicated).
-        leftover_set = set(self._leftover_pids)
-        ordered = list(self._leftover_pids) + [p for p in pids if p not in leftover_set]
-        num_batches = len(ordered) // self.p
-        used = ordered[: num_batches * self.p]
-        self._leftover_pids = ordered[num_batches * self.p :]
-
         unique_cam_totals = 0
         pid_draws = 0
         multi_cam_draws = 0
+        num_batches = 0
 
-        for b in range(num_batches):
-            batch_pids = used[b * self.p : (b + 1) * self.p]
-            batch_indices: list[int] = []
-            for pid in batch_pids:
-                views, u_cams = self._sample_views_for_pid(pid)
-                batch_indices.extend(views)
-                unique_cam_totals += u_cams
-                pid_draws += 1
-                if u_cams >= 2:
-                    multi_cam_draws += 1
-            yield batch_indices
+        for _ in range(self.passes_per_epoch):
+            pids = sorted(self.eligible_pid_to_indices.keys())
+            self.rng.shuffle(pids)
+
+            # Rotate leftover PIDs from previous pass/epoch to the front (deduplicated).
+            leftover_set = set(self._leftover_pids)
+            ordered = list(self._leftover_pids) + [p for p in pids if p not in leftover_set]
+            pass_batches = len(ordered) // self.p
+            used = ordered[: pass_batches * self.p]
+            self._leftover_pids = ordered[pass_batches * self.p :]
+
+            for b in range(pass_batches):
+                batch_pids = used[b * self.p : (b + 1) * self.p]
+                batch_indices: list[int] = []
+                for pid in batch_pids:
+                    views, u_cams = self._sample_views_for_pid(pid)
+                    batch_indices.extend(views)
+                    unique_cam_totals += u_cams
+                    pid_draws += 1
+                    if u_cams >= 2:
+                        multi_cam_draws += 1
+                num_batches += 1
+                yield batch_indices
 
         self.last_epoch_stats = {
             "p": self.p,
             "k": self.k,
+            "passes_per_epoch": self.passes_per_epoch,
             "eligible_pids": len(self.eligible_pid_to_indices),
             "undersupplied_pids": len(self.undersupplied_pids),
             "duplicate_views_skipped": self.duplicate_views_skipped,
@@ -312,8 +322,10 @@ class PKBatchSampler:
 def build_train_transform(
     horizontal_flip_prob: float = 0.5,
     random_crop_padding: int = 10,
+    color_jitter: float = 0.0,
+    random_erasing_prob: float = 0.0,
 ):
-    """Build training PIL transform: resize 256x128 -> hflip -> padded random crop."""
+    """Build training PIL transform: resize 256x128 -> hflip -> padded crop -> optional jitter/erasing."""
     import torch
     from torchvision import transforms as T
     from core.preprocess import IMAGENET_MEAN, IMAGENET_STD, IMAGE_HEIGHT, IMAGE_WIDTH
@@ -330,12 +342,30 @@ def build_train_transform(
         ops.append(T.RandomHorizontalFlip(p=horizontal_flip_prob))
     if random_crop_padding > 0:
         ops.append(T.RandomCrop((IMAGE_HEIGHT, IMAGE_WIDTH), padding=random_crop_padding))
+    if color_jitter > 0:
+        ops.append(
+            T.ColorJitter(
+                brightness=color_jitter,
+                contrast=color_jitter * 0.75,
+                saturation=color_jitter * 0.75,
+                hue=min(0.05, color_jitter * 0.1),
+            )
+        )
     ops.extend(
         [
             T.ToTensor(),
             T.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
         ]
     )
+    if random_erasing_prob > 0:
+        ops.append(
+            T.RandomErasing(
+                p=random_erasing_prob,
+                scale=(0.02, 0.33),
+                ratio=(0.3, 3.3),
+                value=0.0,  # ImageNet mean after normalization
+            )
+        )
     _ = torch  # ensure torch import check happens eagerly
     return T.Compose(ops)
 

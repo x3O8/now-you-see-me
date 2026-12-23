@@ -1,0 +1,98 @@
+{
+  "schema_version": "cv3-frozen-manifest-v1",
+  "frozen_at_utc": "2026-12-23T18:15:35.567821+00:00",
+  "active_model": "best",
+  "preprocess_spec": {
+    "version": "cv3-r18-prep-v1",
+    "exif_transpose": true,
+    "color_mode": "RGB",
+    "resize_height": 256,
+    "resize_width": 128,
+    "interpolation": "PIL.Image.Resampling.BILINEAR",
+    "antialias": true,
+    "dtype": "float32",
+    "layout": "CHW",
+    "scale": "1/255.0",
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "note": "Fixed pedestrian aspect 256x128 (H x W). Distortion risk for wide objects."
+  },
+  "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+  "aggregation": "min_distance_per_target",
+  "distance_metric": "cosine_distance_1_minus_dot",
+  "score_formula": "1 - distance",
+  "accept_rule": "distance <= distance_limit",
+  "splits_manifest_digest": "52540dbb12d57d2826733d4ea94c2d1c8fd9609cfb6edde41e895f89a2398a3e",
+  "splits_calibration_sha256": "05e7a1b3775c9a63e30e592e84cfe1f8375a24a2ff6849a35a8224582f309fc0",
+  "calibration_seed": 43,
+  "calibration_views_per_target": 3,
+  "calibration_gallery_sizes_by_cam": {
+    "c1": {
+      "unique_targets": 78,
+      "gallery_images": 233
+    },
+    "c2": {
+      "unique_targets": 79,
+      "gallery_images": 232
+    },
+    "c3": {
+      "unique_targets": 80,
+      "gallery_images": 232
+    },
+    "c4": {
+      "unique_targets": 80,
+      "gallery_images": 235
+    },
+    "c5": {
+      "unique_targets": 80,
+      "gallery_images": 236
+    },
+    "c6": {
+      "unique_targets": 80,
+      "gallery_images": 232
+    }
+  },
+  "policy_budget": 0.05,
+  "models": {
+    "baseline": {
+      "model_version": "cv3-r18-baseline-b0c2a5bb87cb",
+      "onnx_file": "baseline.onnx",
+      "onnx_sha256": "b0c2a5bb87cb2cc76a59bb8002013f9ea5d9352b3b8c564bed12302c2bd17d28",
+      "size_bytes": 44698088,
+      "precision": "FP32",
+      "embedding_dim": 512,
+      "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+      "distance_limit": 0.11852478981018066,
+      "policy_budget": 0.05,
+      "budget_fallback_reject_all": false,
+      "calibration_strangers_accepted_rate": 0.02702702702702703,
+      "calibration_known_rejected_rate": 0.9223300970873787,
+      "calibration_known_misidentified_rate": 0.06472491909385113,
+      "calibration_correct_identification_rate": 0.012944983818770227
+    },
+    "best": {
+      "model_version": "cv3-r18-best-33bb0b307ddf",
+      "onnx_file": "best.onnx",
+      "onnx_sha256": "33bb0b307ddf9ded77558a0ded3d2339c0b1b8c0c2d68d9cb2bf51849ac82f1e",
+      "size_bytes": 44698088,
+      "precision": "FP32",
+      "embedding_dim": 512,
+      "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+      "distance_limit": 0.15146350860595703,
+      "policy_budget": 0.05,
+      "budget_fallback_reject_all": false,
+      "calibration_strangers_accepted_rate": 0.0472972972972973,
+      "calibration_known_rejected_rate": 0.8058252427184466,
+      "calibration_known_misidentified_rate": 0.012944983818770227,
+      "calibration_correct_identification_rate": 0.18122977346278318
+    }
+  }
+}

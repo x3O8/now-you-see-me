@@ -19,6 +19,9 @@ def test_parse_market_filename_valid_and_invalid():
     assert parse_market_filename("0001_c1s1_001051_00.jpg") == (1, 1, 1, 1051, 0)
     assert parse_market_filename("-1_c6s3_091234_02.jpg") == (-1, 6, 3, 91234, 2)
     assert parse_market_filename("0000_c3s2_000111_01.JPEG") == (0, 3, 2, 111, 1)
+    # Official Market-1501-v15.09.15 query/test double-extension quirk (e.g. PID 1488).
+    assert parse_market_filename("1488_c1s6_023021_00.jpg.jpg") == (1488, 1, 6, 23021, 0)
+    assert parse_market_filename("-1_c4s6_022316_11.jpg.jpg") == (-1, 4, 6, 22316, 11)
     assert parse_market_filename("0001_c0s1_001051_00.jpg") is None  # cam 0 invalid
     assert parse_market_filename("0001_c7s1_001051_00.jpg") is None  # cam 7 invalid
     assert parse_market_filename("Thumbs.db") is None
@@ -147,6 +150,67 @@ def test_batch_hard_triplet_exact_margin_example():
     loss_zero, stats_zero, _ = batch_hard_triplet_loss(z_clean, labels, margin=0.2)
     assert loss_zero.item() == pytest.approx(0.0, abs=1e-6)
     assert stats_zero["active_hinge_fraction"] == 0.0
+
+
+def test_bot_model_last_stride_bnneck_and_eval_wrapper_parity():
+    import torch
+    from training.model import EmbeddingWrapper, ReIDTrainModel
+    from training.train import _build_scheduler
+
+    model = ReIDTrainModel(
+        num_classes=4,
+        pretrained=False,
+        last_stride=1,
+        use_bnneck=True,
+        unfreeze_all=True,
+    )
+    assert model.backbone.layer4[0].conv1.stride == (1, 1)
+    assert model.bnneck is not None and not model.bnneck.bias.requires_grad
+    assert all(p.requires_grad for p in model.backbone.parameters())
+
+    x = torch.randn(4, 3, 256, 128)
+    model.train()
+    logits, z_tri = model(x)
+    assert logits.shape == (4, 4)
+    assert z_tri.shape == (4, 512)
+    torch.testing.assert_close(
+        torch.linalg.norm(z_tri, dim=1), torch.ones(4), atol=1e-5, rtol=1e-5
+    )
+
+    model.eval()
+    wrapper = EmbeddingWrapper(model.backbone, bnneck=model.bnneck).eval()
+    with torch.inference_mode():
+        a = model.extract_normalized(x)
+        b = wrapper(x)
+    torch.testing.assert_close(a, b, atol=1e-7, rtol=1e-7)
+
+    # Warmup + cosine scheduler sanity: ep1=0.2, ep5=1.0, decays smoothly after.
+    opt = torch.optim.AdamW(model.classifier.parameters(), lr=1e-3)
+    sched = _build_scheduler(opt, epochs=60, warmup_epochs=5, min_lr_ratio=0.01)
+    lrs = []
+    for _ in range(60):
+        lrs.append(opt.param_groups[0]["lr"])
+        sched.step()
+    assert lrs[0] == pytest.approx(2e-4, rel=1e-5)
+    assert lrs[4] == pytest.approx(1e-3, rel=1e-5)
+    assert lrs[-1] < 2e-5
+
+
+def test_pk_sampler_multi_pass_covers_distinct_batches():
+    records = [
+        MarketRecord(Path(f"{pid}_{cam}.jpg"), f"{pid:04d}_c{cam}s1_0001_00.jpg", pid, cam, 1, 1, 0, sha256=f"{pid}_{cam}")
+        for pid in range(1, 8)
+        for cam in (1, 2, 3, 4)
+    ]
+    sampler = PKBatchSampler(records, p=3, k=4, seed=42, passes_per_epoch=4)
+    batches = list(sampler)
+    assert len(batches) >= 8
+    for batch in batches:
+        assert len(batch) == 12
+        # No duplicate PID inside any single batch!
+        pids_in_batch = {records[i].pid for i in batch}
+        assert len(pids_in_batch) == 3
+    assert sampler.last_epoch_stats["passes_per_epoch"] == 4
 
 
 def test_export_refuses_unbound_or_stale_checkpoint(tmp_path):

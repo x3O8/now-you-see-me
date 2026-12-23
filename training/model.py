@@ -11,10 +11,20 @@ EMBEDDING_DIM = 512
 EPS = 1e-12
 
 
-def build_resnet18_backbone(pretrained: bool = True) -> nn.Module:
-    """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features)."""
+def build_resnet18_backbone(pretrained: bool = True, last_stride: int = 2) -> nn.Module:
+    """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features).
+
+    Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
+    with zero extra parameters.
+    """
+    if last_stride not in (1, 2):
+        raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
     weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
     backbone = resnet18(weights=weights)
+    if last_stride == 1:
+        backbone.layer4[0].conv1.stride = (1, 1)
+        if backbone.layer4[0].downsample is not None:
+            backbone.layer4[0].downsample[0].stride = (1, 1)
     backbone.fc = nn.Identity()
     return backbone
 
@@ -22,19 +32,28 @@ def build_resnet18_backbone(pretrained: bool = True) -> nn.Module:
 class EmbeddingWrapper(nn.Module):
     """Exportable inference graph: image tensor [B, 3, 256, 128] -> L2-normalized [B, 512]."""
 
-    def __init__(self, backbone: nn.Module, eps: float = EPS) -> None:
+    def __init__(
+        self,
+        backbone: nn.Module,
+        *,
+        bnneck: nn.BatchNorm1d | None = None,
+        eps: float = EPS,
+    ) -> None:
         super().__init__()
         self.backbone = backbone
+        self.bnneck = bnneck
         self.eps = float(eps)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         features = self.backbone(x)
+        if self.bnneck is not None:
+            features = self.bnneck(features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         return features / norm
 
 
 class ReIDTrainModel(nn.Module):
-    """Fine-tuning wrapper combining 512-D backbone and temporary N-way classifier head."""
+    """Fine-tuning wrapper combining 512-D backbone, optional BNNeck, and classifier head."""
 
     def __init__(
         self,
@@ -42,30 +61,56 @@ class ReIDTrainModel(nn.Module):
         *,
         pretrained: bool = True,
         eps: float = EPS,
+        last_stride: int = 2,
+        unfreeze_all: bool = False,
+        use_bnneck: bool = False,
     ) -> None:
         super().__init__()
-        self.backbone = build_resnet18_backbone(pretrained=pretrained)
-        self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes))
+        self.last_stride = int(last_stride)
+        self.unfreeze_all = bool(unfreeze_all)
+        self.use_bnneck = bool(use_bnneck)
+        self.backbone = build_resnet18_backbone(
+            pretrained=pretrained, last_stride=self.last_stride
+        )
+        if self.use_bnneck:
+            self.bnneck: nn.BatchNorm1d | None = nn.BatchNorm1d(EMBEDDING_DIM)
+            nn.init.constant_(self.bnneck.weight, 1.0)
+            nn.init.constant_(self.bnneck.bias, 0.0)
+            self.bnneck.bias.requires_grad_(False)
+            self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False)
+        else:
+            self.bnneck = None
+            self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes))
         self.eps = float(eps)
-        self._unfrozen_layer3 = False
-        self.set_trainable_stage(unfreeze_layer3=False)
+        self._unfrozen_layer3 = self.unfreeze_all
+        self.set_trainable_stage(unfreeze_layer3=self.unfreeze_all)
 
     def set_trainable_stage(self, *, unfreeze_layer3: bool) -> None:
-        """Start with layer4 + classifier trainable; optionally unfreeze layer3 later."""
-        self._unfrozen_layer3 = bool(unfreeze_layer3)
-        for param in self.backbone.parameters():
-            param.requires_grad = False
-        for param in self.backbone.layer4.parameters():  # type: ignore[union-attr]
-            param.requires_grad = True
-        if unfreeze_layer3:
-            for param in self.backbone.layer3.parameters():  # type: ignore[union-attr]
+        """Configure trainable blocks; when unfreeze_all=True, keep full backbone trainable."""
+        if self.unfreeze_all:
+            self._unfrozen_layer3 = True
+            for param in self.backbone.parameters():
                 param.requires_grad = True
+        else:
+            self._unfrozen_layer3 = bool(unfreeze_layer3)
+            for param in self.backbone.parameters():
+                param.requires_grad = False
+            for param in self.backbone.layer4.parameters():  # type: ignore[union-attr]
+                param.requires_grad = True
+            if unfreeze_layer3:
+                for param in self.backbone.layer3.parameters():  # type: ignore[union-attr]
+                    param.requires_grad = True
+        if self.bnneck is not None:
+            self.bnneck.weight.requires_grad_(True)
+            self.bnneck.bias.requires_grad_(False)
         for param in self.classifier.parameters():
             param.requires_grad = True
         self.enforce_frozen_eval()
 
     def enforce_frozen_eval(self) -> None:
         """Force frozen blocks (including BatchNorm running stats) into eval mode."""
+        if self.unfreeze_all:
+            return
         self.backbone.conv1.eval()  # type: ignore[union-attr]
         self.backbone.bn1.eval()  # type: ignore[union-attr]
         self.backbone.layer1.eval()  # type: ignore[union-attr]
@@ -80,12 +125,25 @@ class ReIDTrainModel(nn.Module):
         return self
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return (logits [B, C], normalized_embeddings [B, 512])."""
+        """Return (logits [B, C], normalized_metric_embeddings [B, 512]).
+
+        With BNNeck enabled, triplet loss operates on pre-BN pooled features while
+        cross-entropy operates on BNNeck outputs (Luo et al., Bag of Tricks for Re-ID).
+        """
         features = self.backbone(x)
-        logits = self.classifier(features)
+        cls_features = self.bnneck(features) if self.bnneck is not None else features
+        logits = self.classifier(cls_features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         z = features / norm
         return logits, z
+
+    def extract_normalized(self, x: torch.Tensor) -> torch.Tensor:
+        """Eval embedding matching EmbeddingWrapper / exported ONNX graph exactly."""
+        features = self.backbone(x)
+        if self.bnneck is not None:
+            features = self.bnneck(features)
+        norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
+        return features / norm
 
 
 def batch_hard_triplet_loss(

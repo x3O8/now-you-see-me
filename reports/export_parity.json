@@ -1,0 +1,32 @@
+{
+  "baseline": {
+    "n_images": 32,
+    "tolerance": 0.0001,
+    "norm_tolerance": 1e-05,
+    "pt_norm_min": 0.9999999,
+    "pt_norm_max": 1.0000001,
+    "ort_norm_min": 0.9999996,
+    "ort_norm_max": 1.0000002,
+    "max_norm_err": 4.172325134277344e-07,
+    "max_feature_abs_err": 3.0547380447387695e-07,
+    "max_pairwise_dist_abs_err": 5.960464477539062e-07,
+    "batch1_vs_batchN_abs_err": 0.0,
+    "top5_agreement": 1.0,
+    "passed": true
+  },
+  "best": {
+    "n_images": 32,
+    "tolerance": 0.0001,
+    "norm_tolerance": 1e-05,
+    "pt_norm_min": 0.9999998,
+    "pt_norm_max": 1.0000001,
+    "ort_norm_min": 0.9999997,
+    "ort_norm_max": 1.0000002,
+    "max_norm_err": 2.980232238769531e-07,
+    "max_feature_abs_err": 2.980232238769531e-07,
+    "max_pairwise_dist_abs_err": 5.960464477539062e-07,
+    "batch1_vs_batchN_abs_err": 0.0,
+    "top5_agreement": 1.0,
+    "passed": true
+  }
+}

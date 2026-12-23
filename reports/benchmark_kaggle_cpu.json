@@ -1,0 +1,58 @@
+{
+  "system": {
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpu_count": 4,
+    "python_version": "3.13.16"
+  },
+  "onnx_thread_sweep": [
+    {
+      "intra_op_threads": 1,
+      "warmup": 20,
+      "iterations": 200,
+      "gallery_images": 1500,
+      "decode_p50_ms": 2.635,
+      "decode_p95_ms": 2.98,
+      "embed_p50_ms": 33.714,
+      "embed_p95_ms": 37.732,
+      "search_p50_ms": 8.944,
+      "search_p95_ms": 9.842,
+      "total_p50_ms": 45.369,
+      "total_p95_ms": 50.584,
+      "images_per_sec": 21.74
+    },
+    {
+      "intra_op_threads": 2,
+      "warmup": 20,
+      "iterations": 200,
+      "gallery_images": 1500,
+      "decode_p50_ms": 2.711,
+      "decode_p95_ms": 5.763,
+      "embed_p50_ms": 32.521,
+      "embed_p95_ms": 49.771,
+      "search_p50_ms": 11.04,
+      "search_p95_ms": 20.467,
+      "total_p50_ms": 46.794,
+      "total_p95_ms": 70.397,
+      "images_per_sec": 21.33
+    },
+    {
+      "intra_op_threads": 4,
+      "warmup": 20,
+      "iterations": 200,
+      "gallery_images": 1500,
+      "decode_p50_ms": 5.469,
+      "decode_p95_ms": 5.923,
+      "embed_p50_ms": 47.034,
+      "embed_p95_ms": 61.701,
+      "search_p50_ms": 18.624,
+      "search_p95_ms": 23.607,
+      "total_p50_ms": 70.085,
+      "total_p95_ms": 89.292,
+      "images_per_sec": 14.33
+    }
+  ],
+  "http_benchmark": [],
+  "artifact_bytes": 44698088,
+  "python_peak_traced_mb": 10.52
+}

@@ -1,0 +1,533 @@
+{
+  "partition": "calibration",
+  "seed": 43,
+  "primary_views_per_target": 3,
+  "policy": "max correct known identification subject to stranger_acceptance <= 0.05",
+  "episode_audit_k3": {
+    "eligible_pids": 120,
+    "excluded_pids_insufficient_cams": 0,
+    "hidden_stranger_pids": 40,
+    "retained_known_pids": 80,
+    "stranger_probes": 148,
+    "known_probes": 309,
+    "excluded_known_probes_no_eligible_gallery": 0,
+    "gallery_counts_by_probe_cam": {
+      "c1": {
+        "unique_targets": 78,
+        "gallery_images": 233
+      },
+      "c2": {
+        "unique_targets": 79,
+        "gallery_images": 232
+      },
+      "c3": {
+        "unique_targets": 80,
+        "gallery_images": 232
+      },
+      "c4": {
+        "unique_targets": 80,
+        "gallery_images": 235
+      },
+      "c5": {
+        "unique_targets": 80,
+        "gallery_images": 236
+      },
+      "c6": {
+        "unique_targets": 80,
+        "gallery_images": 232
+      }
+    }
+  },
+  "splits_manifest_digest": "52540dbb12d57d2826733d4ea94c2d1c8fd9609cfb6edde41e895f89a2398a3e",
+  "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
+  "models": {
+    "baseline": {
+      "model_version": "cv3-r18-baseline-b0c2a5bb87cb",
+      "onnx_sha256": "b0c2a5bb87cb2cc76a59bb8002013f9ea5d9352b3b8c564bed12302c2bd17d28",
+      "policy_budget": 0.05,
+      "chosen_threshold": 0.11852478981018066,
+      "budget_fallback_reject_all": false,
+      "primary_k3": {
+        "threshold": 0.11852478981018066,
+        "strangers_total": 148,
+        "strangers_accepted_count": 4,
+        "strangers_accepted_rate": 0.02702702702702703,
+        "known_total": 309,
+        "known_rejected_count": 285,
+        "known_rejected_rate": 0.9223300970873787,
+        "known_misidentified_count": 20,
+        "known_misidentified_rate": 0.06472491909385113,
+        "correct_identification_count": 4,
+        "correct_identification_rate": 0.012944983818770227,
+        "review_queue_false_links": 24,
+        "bootstrap_95": {
+          "n_bootstrap": 1000,
+          "seed": 43,
+          "stranger_pids": 40,
+          "known_pids": 80,
+          "strangers_accepted_rate_ci95": [
+            0.0,
+            0.06061529933481152
+          ],
+          "known_rejected_rate_ci95": [
+            0.8873651326654189,
+            0.95499248627087
+          ],
+          "known_misidentified_rate_ci95": [
+            0.03515313992834395,
+            0.09678644965192665
+          ],
+          "correct_identification_rate_ci95": [
+            0.0029937885423183485,
+            0.027524517557734895
+          ]
+        }
+      },
+      "budget_1pct": {
+        "threshold": 0.1050061583518982,
+        "strangers_total": 148,
+        "strangers_accepted_count": 0,
+        "strangers_accepted_rate": 0.0,
+        "known_total": 309,
+        "known_rejected_count": 301,
+        "known_rejected_rate": 0.9741100323624595,
+        "known_misidentified_count": 6,
+        "known_misidentified_rate": 0.019417475728155338,
+        "correct_identification_count": 2,
+        "correct_identification_rate": 0.006472491909385114,
+        "review_queue_false_links": 6,
+        "budget_fallback_reject_all": false
+      },
+      "budget_5pct": {
+        "threshold": 0.11852478981018066,
+        "strangers_total": 148,
+        "strangers_accepted_count": 4,
+        "strangers_accepted_rate": 0.02702702702702703,
+        "known_total": 309,
+        "known_rejected_count": 285,
+        "known_rejected_rate": 0.9223300970873787,
+        "known_misidentified_count": 20,
+        "known_misidentified_rate": 0.06472491909385113,
+        "correct_identification_count": 4,
+        "correct_identification_rate": 0.012944983818770227,
+        "review_queue_false_links": 24,
+        "budget_fallback_reject_all": false
+      },
+      "budget_10pct": {
+        "threshold": 0.1287705898284912,
+        "strangers_total": 148,
+        "strangers_accepted_count": 11,
+        "strangers_accepted_rate": 0.07432432432432433,
+        "known_total": 309,
+        "known_rejected_count": 267,
+        "known_rejected_rate": 0.8640776699029126,
+        "known_misidentified_count": 34,
+        "known_misidentified_rate": 0.11003236245954692,
+        "correct_identification_count": 8,
+        "correct_identification_rate": 0.025889967637540454,
+        "review_queue_false_links": 45,
+        "budget_fallback_reject_all": false
+      },
+      "sensitivity_fixed_tau": {
+        "k1": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 78
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 79
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.11852478981018066,
+            "strangers_total": 148,
+            "strangers_accepted_count": 2,
+            "strangers_accepted_rate": 0.013513513513513514,
+            "known_total": 309,
+            "known_rejected_count": 297,
+            "known_rejected_rate": 0.9611650485436893,
+            "known_misidentified_count": 11,
+            "known_misidentified_rate": 0.03559870550161812,
+            "correct_identification_count": 1,
+            "correct_identification_rate": 0.003236245954692557,
+            "review_queue_false_links": 13
+          }
+        },
+        "k3": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 233
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 232
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 232
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 235
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 236
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 232
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.11852478981018066,
+            "strangers_total": 148,
+            "strangers_accepted_count": 4,
+            "strangers_accepted_rate": 0.02702702702702703,
+            "known_total": 309,
+            "known_rejected_count": 285,
+            "known_rejected_rate": 0.9223300970873787,
+            "known_misidentified_count": 20,
+            "known_misidentified_rate": 0.06472491909385113,
+            "correct_identification_count": 4,
+            "correct_identification_rate": 0.012944983818770227,
+            "review_queue_false_links": 24
+          }
+        },
+        "k5": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 377
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 371
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 359
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 384
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 379
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 366
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.11852478981018066,
+            "strangers_total": 148,
+            "strangers_accepted_count": 7,
+            "strangers_accepted_rate": 0.0472972972972973,
+            "known_total": 309,
+            "known_rejected_count": 281,
+            "known_rejected_rate": 0.9093851132686084,
+            "known_misidentified_count": 23,
+            "known_misidentified_rate": 0.0744336569579288,
+            "correct_identification_count": 5,
+            "correct_identification_rate": 0.016181229773462782,
+            "review_queue_false_links": 30
+          }
+        }
+      },
+      "curve_points": 458
+    },
+    "best": {
+      "model_version": "cv3-r18-best-33bb0b307ddf",
+      "onnx_sha256": "33bb0b307ddf9ded77558a0ded3d2339c0b1b8c0c2d68d9cb2bf51849ac82f1e",
+      "policy_budget": 0.05,
+      "chosen_threshold": 0.15146350860595703,
+      "budget_fallback_reject_all": false,
+      "primary_k3": {
+        "threshold": 0.15146350860595703,
+        "strangers_total": 148,
+        "strangers_accepted_count": 7,
+        "strangers_accepted_rate": 0.0472972972972973,
+        "known_total": 309,
+        "known_rejected_count": 249,
+        "known_rejected_rate": 0.8058252427184466,
+        "known_misidentified_count": 4,
+        "known_misidentified_rate": 0.012944983818770227,
+        "correct_identification_count": 56,
+        "correct_identification_rate": 0.18122977346278318,
+        "review_queue_false_links": 11,
+        "bootstrap_95": {
+          "n_bootstrap": 1000,
+          "seed": 43,
+          "stranger_pids": 40,
+          "known_pids": 80,
+          "strangers_accepted_rate_ci95": [
+            0.0,
+            0.10769461077844311
+          ],
+          "known_rejected_rate_ci95": [
+            0.7256728887024608,
+            0.8832857465372306
+          ],
+          "known_misidentified_rate_ci95": [
+            0.0030303030303030303,
+            0.026850172319970972
+          ],
+          "correct_identification_rate_ci95": [
+            0.10561941689044774,
+            0.25293154609638796
+          ]
+        }
+      },
+      "budget_1pct": {
+        "threshold": 0.13820254802703857,
+        "strangers_total": 148,
+        "strangers_accepted_count": 1,
+        "strangers_accepted_rate": 0.006756756756756757,
+        "known_total": 309,
+        "known_rejected_count": 274,
+        "known_rejected_rate": 0.8867313915857605,
+        "known_misidentified_count": 1,
+        "known_misidentified_rate": 0.003236245954692557,
+        "correct_identification_count": 34,
+        "correct_identification_rate": 0.11003236245954692,
+        "review_queue_false_links": 2,
+        "budget_fallback_reject_all": false
+      },
+      "budget_5pct": {
+        "threshold": 0.15146350860595703,
+        "strangers_total": 148,
+        "strangers_accepted_count": 7,
+        "strangers_accepted_rate": 0.0472972972972973,
+        "known_total": 309,
+        "known_rejected_count": 249,
+        "known_rejected_rate": 0.8058252427184466,
+        "known_misidentified_count": 4,
+        "known_misidentified_rate": 0.012944983818770227,
+        "correct_identification_count": 56,
+        "correct_identification_rate": 0.18122977346278318,
+        "review_queue_false_links": 11,
+        "budget_fallback_reject_all": false
+      },
+      "budget_10pct": {
+        "threshold": 0.17012816667556763,
+        "strangers_total": 148,
+        "strangers_accepted_count": 14,
+        "strangers_accepted_rate": 0.0945945945945946,
+        "known_total": 309,
+        "known_rejected_count": 200,
+        "known_rejected_rate": 0.6472491909385113,
+        "known_misidentified_count": 14,
+        "known_misidentified_rate": 0.045307443365695796,
+        "correct_identification_count": 95,
+        "correct_identification_rate": 0.3074433656957929,
+        "review_queue_false_links": 28,
+        "budget_fallback_reject_all": false
+      },
+      "sensitivity_fixed_tau": {
+        "k1": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 78
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 79
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 80
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.15146350860595703,
+            "strangers_total": 148,
+            "strangers_accepted_count": 1,
+            "strangers_accepted_rate": 0.006756756756756757,
+            "known_total": 309,
+            "known_rejected_count": 296,
+            "known_rejected_rate": 0.9579288025889967,
+            "known_misidentified_count": 1,
+            "known_misidentified_rate": 0.003236245954692557,
+            "correct_identification_count": 12,
+            "correct_identification_rate": 0.038834951456310676,
+            "review_queue_false_links": 2
+          }
+        },
+        "k3": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 233
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 232
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 232
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 235
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 236
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 232
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.15146350860595703,
+            "strangers_total": 148,
+            "strangers_accepted_count": 7,
+            "strangers_accepted_rate": 0.0472972972972973,
+            "known_total": 309,
+            "known_rejected_count": 249,
+            "known_rejected_rate": 0.8058252427184466,
+            "known_misidentified_count": 4,
+            "known_misidentified_rate": 0.012944983818770227,
+            "correct_identification_count": 56,
+            "correct_identification_rate": 0.18122977346278318,
+            "review_queue_false_links": 11
+          }
+        },
+        "k5": {
+          "audit": {
+            "eligible_pids": 120,
+            "excluded_pids_insufficient_cams": 0,
+            "hidden_stranger_pids": 40,
+            "retained_known_pids": 80,
+            "stranger_probes": 148,
+            "known_probes": 309,
+            "excluded_known_probes_no_eligible_gallery": 0,
+            "gallery_counts_by_probe_cam": {
+              "c1": {
+                "unique_targets": 78,
+                "gallery_images": 377
+              },
+              "c2": {
+                "unique_targets": 79,
+                "gallery_images": 371
+              },
+              "c3": {
+                "unique_targets": 80,
+                "gallery_images": 359
+              },
+              "c4": {
+                "unique_targets": 80,
+                "gallery_images": 384
+              },
+              "c5": {
+                "unique_targets": 80,
+                "gallery_images": 379
+              },
+              "c6": {
+                "unique_targets": 80,
+                "gallery_images": 366
+              }
+            }
+          },
+          "outcomes": {
+            "threshold": 0.15146350860595703,
+            "strangers_total": 148,
+            "strangers_accepted_count": 7,
+            "strangers_accepted_rate": 0.0472972972972973,
+            "known_total": 309,
+            "known_rejected_count": 232,
+            "known_rejected_rate": 0.7508090614886731,
+            "known_misidentified_count": 5,
+            "known_misidentified_rate": 0.016181229773462782,
+            "correct_identification_count": 72,
+            "correct_identification_rate": 0.23300970873786409,
+            "review_queue_false_links": 12
+          }
+        }
+      },
+      "curve_points": 458
+    }
+  }
+}

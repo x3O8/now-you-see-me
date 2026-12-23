@@ -69,22 +69,20 @@ def _restore_rng_states(state: dict[str, Any]) -> None:
 
 
 def _extract_embeddings_torch(
-    backbone: torch.nn.Module,
+    model: ReIDTrainModel,
     records: list[MarketRecord],
     device: torch.device,
     batch_size: int = 64,
 ) -> np.ndarray:
-    """Extract L2-normalized float32 embeddings using core.preprocess (eval mode)."""
-    backbone.eval()
+    """Extract L2-normalized float32 embeddings matching exported ONNX graph."""
+    model.eval()
     feats: list[np.ndarray] = []
     with torch.inference_mode():
         for start in range(0, len(records), batch_size):
             batch_recs = records[start : start + batch_size]
             arr = np.stack([preprocess_pil(r.path) for r in batch_recs], axis=0)
             x = torch.from_numpy(arr).to(device=device, dtype=torch.float32)
-            out = backbone(x)
-            norm = torch.linalg.norm(out, ord=2, dim=1, keepdim=True).clamp_min(1e-12)
-            z = (out / norm).cpu().numpy().astype(np.float32)
+            z = model.extract_normalized(x).cpu().numpy().astype(np.float32)
             if not np.all(np.isfinite(z)):
                 raise RuntimeError("Nonfinite embedding encountered during evaluation.")
             feats.append(z)
@@ -94,14 +92,14 @@ def _extract_embeddings_torch(
 
 
 def _evaluate_selection(
-    backbone: torch.nn.Module,
+    model: ReIDTrainModel,
     query_records: list[MarketRecord],
     gallery_records: list[MarketRecord],
     device: torch.device,
     block_size: int = 64,
 ) -> dict[str, Any]:
-    q_emb = _extract_embeddings_torch(backbone, query_records, device=device)
-    g_emb = _extract_embeddings_torch(backbone, gallery_records, device=device)
+    q_emb = _extract_embeddings_torch(model, query_records, device=device)
+    g_emb = _extract_embeddings_torch(model, gallery_records, device=device)
     return evaluate_market_retrieval(
         query_embeddings=q_emb,
         query_pids=[r.pid for r in query_records],
@@ -123,6 +121,8 @@ def _build_optimizer(
 ) -> torch.optim.AdamW:
     backbone_params = [p for p in model.backbone.parameters() if p.requires_grad]
     head_params = [p for p in model.classifier.parameters() if p.requires_grad]
+    if model.bnneck is not None:
+        head_params.extend(p for p in model.bnneck.parameters() if p.requires_grad)
     return torch.optim.AdamW(
         [
             {"params": backbone_params, "lr": backbone_lr, "name": "backbone"},
@@ -132,11 +132,42 @@ def _build_optimizer(
     )
 
 
+def _build_scheduler(
+    optimizer: torch.optim.AdamW,
+    epochs: int,
+    warmup_epochs: int = 0,
+    min_lr_ratio: float = 0.0,
+):
+    """Build linear warmup + cosine LR decay (or plain CosineAnnealingLR when warmup=0)."""
+    if warmup_epochs <= 0 and min_lr_ratio <= 0.0:
+        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
+
+    total = max(1, int(epochs))
+    warmup = max(0, int(warmup_epochs))
+    min_r = float(min_lr_ratio)
+
+    def lr_lambda(epoch_idx: int) -> float:
+        if warmup > 0 and epoch_idx < warmup:
+            return float(epoch_idx + 1) / float(warmup)
+        denom = max(1, total - warmup)
+        progress = min(1.0, max(0.0, float(epoch_idx - warmup) / float(denom)))
+        return min_r + 0.5 * (1.0 - min_r) * (1.0 + math.cos(math.pi * progress))
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
+
+
 def _run_overfit_sanity(
     fit_records: list[MarketRecord],
     device: torch.device,
     seed: int,
     steps: int = 30,
+    *,
+    last_stride: int = 2,
+    use_bnneck: bool = False,
+    unfreeze_all: bool = False,
+    label_smoothing: float = 0.0,
+    triplet_margin: float = 0.2,
+    triplet_weight: float = 1.0,
 ) -> dict[str, Any]:
     """Overfit 4 PIDs x 4 images to catch broken labels, frozen stats, or sampler bugs."""
     seed_everything(seed)
@@ -154,8 +185,15 @@ def _run_overfit_sanity(
     ).to(device)
     y = torch.tensor([pid_to_label[r.pid] for r in subset], dtype=torch.long, device=device)
 
-    model = ReIDTrainModel(num_classes=len(chosen_pids), pretrained=True).to(device)
-    model.set_trainable_stage(unfreeze_layer3=True)
+    model = ReIDTrainModel(
+        num_classes=len(chosen_pids),
+        pretrained=True,
+        last_stride=last_stride,
+        use_bnneck=use_bnneck,
+        unfreeze_all=unfreeze_all,
+    ).to(device)
+    if not unfreeze_all:
+        model.set_trainable_stage(unfreeze_layer3=True)
     optimizer = _build_optimizer(model, backbone_lr=1e-4, head_lr=1e-3, weight_decay=1e-4)
 
     losses: list[float] = []
@@ -163,9 +201,9 @@ def _run_overfit_sanity(
     for step in range(steps):
         optimizer.zero_grad(set_to_none=True)
         logits, z = model(x)
-        tri_loss, tri_stats, _ = batch_hard_triplet_loss(z, y, margin=0.2)
-        ce_loss = F.cross_entropy(logits, y)
-        loss = ce_loss + tri_loss
+        tri_loss, tri_stats, _ = batch_hard_triplet_loss(z, y, margin=triplet_margin)
+        ce_loss = F.cross_entropy(logits, y, label_smoothing=label_smoothing)
+        loss = ce_loss + triplet_weight * tri_loss
         loss.backward()
         optimizer.step()
         losses.append(float(loss.item()))
@@ -280,17 +318,27 @@ def main(argv: list[str] | None = None) -> int:
 
     p = int(args.p if args.p is not None else cfg["sampler"]["p"])
     k = int(args.k if args.k is not None else cfg["sampler"]["k"])
+    passes_per_epoch = int(cfg["sampler"].get("passes_per_epoch", 1))
+    last_stride = int(cfg.get("model", {}).get("last_stride", 2))
+    use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
     epochs = int(args.epochs if args.epochs is not None else cfg["optim"]["epochs"])
+    warmup_epochs = int(cfg["optim"].get("warmup_epochs", 0))
+    min_lr_ratio = float(cfg["optim"].get("min_lr_ratio", 0.0))
+    label_smoothing = float(cfg["optim"].get("label_smoothing", 0.0))
     backbone_lr = float(cfg["optim"]["backbone_lr"])
     head_lr = float(cfg["optim"]["head_lr"])
     weight_decay = float(cfg["optim"]["weight_decay"])
     margin = float(cfg["optim"]["triplet_margin"])
-    unfreeze_after = int(cfg["optim"]["unfreeze_layer3_after_epoch"])
+    triplet_weight = float(cfg["optim"].get("triplet_weight", 1.0))
+    unfreeze_all = bool(cfg["optim"].get("unfreeze_all", False))
+    unfreeze_after = int(cfg["optim"].get("unfreeze_layer3_after_epoch", 2))
     patience = int(cfg["optim"]["early_stop_patience"])
     use_amp_cfg = bool(cfg["optim"].get("use_amp", True))
     num_workers = int(cfg["optim"].get("num_workers", 2))
     max_epoch_budget_hours = float(cfg["optim"].get("max_epoch_budget_hours", 2.0))
     block_size = int(cfg.get("eval", {}).get("query_block_size", 64))
+    color_jitter = float(cfg["augment"].get("color_jitter", 0.0))
+    random_erasing_prob = float(cfg["augment"].get("random_erasing_prob", 0.0))
 
     if args.device == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -313,7 +361,17 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("Empty fit or selection records after applying split lists.")
 
     if args.overfit_subset:
-        _run_overfit_sanity(fit_records, device=device, seed=seed)
+        _run_overfit_sanity(
+            fit_records,
+            device=device,
+            seed=seed,
+            last_stride=last_stride,
+            use_bnneck=use_bnneck,
+            unfreeze_all=unfreeze_all,
+            label_smoothing=label_smoothing,
+            triplet_margin=margin,
+            triplet_weight=triplet_weight,
+        )
         return 0
 
     seed_everything(seed)
@@ -322,20 +380,34 @@ def main(argv: list[str] | None = None) -> int:
     train_tf = build_train_transform(
         horizontal_flip_prob=float(cfg["augment"]["horizontal_flip_prob"]),
         random_crop_padding=int(cfg["augment"]["random_crop_padding"]),
+        color_jitter=color_jitter,
+        random_erasing_prob=random_erasing_prob,
     )
     dataset = MarketTrainDataset(fit_records, pid_to_label, transform=train_tf)
-    sampler = PKBatchSampler(fit_records, p=p, k=k, seed=seed)
+    sampler = PKBatchSampler(
+        fit_records, p=p, k=k, seed=seed, passes_per_epoch=passes_per_epoch
+    )
 
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
-        f"Training on device={device} amp={use_amp} | fit_imgs={len(fit_records)} "
-        f"fit_pids={len(sorted_fit_pids)} sel_q={len(sel_queries)} sel_g={len(sel_gallery)}"
+        f"Training on device={device} amp={use_amp} last_stride={last_stride} "
+        f"bnneck={use_bnneck} unfreeze_all={unfreeze_all} p={p} k={k} passes={passes_per_epoch} | "
+        f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
+        f"sel_q={len(sel_queries)} sel_g={len(sel_gallery)}"
     )
 
-    model = ReIDTrainModel(num_classes=len(sorted_fit_pids), pretrained=True).to(device)
-    layer3_unfrozen = False
+    model = ReIDTrainModel(
+        num_classes=len(sorted_fit_pids),
+        pretrained=True,
+        last_stride=last_stride,
+        use_bnneck=use_bnneck,
+        unfreeze_all=unfreeze_all,
+    ).to(device)
+    layer3_unfrozen = bool(unfreeze_all)
     optimizer = _build_optimizer(model, backbone_lr, head_lr, weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
+    scheduler = _build_scheduler(
+        optimizer, epochs=epochs, warmup_epochs=warmup_epochs, min_lr_ratio=min_lr_ratio
+    )
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if device.type == "cuda" else None
 
     start_epoch = 1
@@ -361,10 +433,14 @@ def main(argv: list[str] | None = None) -> int:
         layer3_unfrozen = bool(ckpt["layer3_unfrozen"])
         model.set_trainable_stage(unfreeze_layer3=layer3_unfrozen)
         model.backbone.load_state_dict(ckpt["backbone_state"])
+        if model.bnneck is not None and ckpt.get("bnneck_state") is not None:
+            model.bnneck.load_state_dict(ckpt["bnneck_state"])
         model.classifier.load_state_dict(ckpt["classifier_state"])
         optimizer = _build_optimizer(model, backbone_lr, head_lr, weight_decay)
         optimizer.load_state_dict(ckpt["optimizer_state"])
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
+        scheduler = _build_scheduler(
+            optimizer, epochs=epochs, warmup_epochs=warmup_epochs, min_lr_ratio=min_lr_ratio
+        )
         scheduler.load_state_dict(ckpt["scheduler_state"])
         if scaler is not None and ckpt.get("scaler_state") is not None:
             scaler.load_state_dict(ckpt["scaler_state"])
@@ -428,12 +504,12 @@ def main(argv: list[str] | None = None) -> int:
                 device_type=device.type, enabled=use_amp
             ):
                 logits, z = model(images)
-                ce_loss = F.cross_entropy(logits, labels)
+                ce_loss = F.cross_entropy(logits, labels, label_smoothing=label_smoothing)
             # Matmul is autocast even for float inputs. Mine pairs outside AMP.
             tri_loss, tri_stats, hardest = batch_hard_triplet_loss(
                 z.float(), labels, margin=margin
             )
-            total_loss = ce_loss + tri_loss
+            total_loss = ce_loss + triplet_weight * tri_loss
 
             if not torch.isfinite(total_loss):
                 raise RuntimeError(f"Nonfinite loss at epoch {epoch}, update {updates}.")
@@ -476,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
         scheduler.step()
 
         sel_metrics = _evaluate_selection(
-            model.backbone, sel_queries, sel_gallery, device=device, block_size=block_size
+            model, sel_queries, sel_gallery, device=device, block_size=block_size
         )
         epoch_sec = time.perf_counter() - t0
         peak_vram_mb = (
@@ -526,7 +602,12 @@ def main(argv: list[str] | None = None) -> int:
                     "splits_manifest_digest": split_digest,
                     "selection_map": cur_map,
                     "selection_rank1": float(sel_metrics["rank1"]),
+                    "last_stride": last_stride,
+                    "use_bnneck": use_bnneck,
                     "backbone_state": model.backbone.state_dict(),
+                    "bnneck_state": (
+                        model.bnneck.state_dict() if model.bnneck is not None else None
+                    ),
                     "seed": seed,
                     "config": cfg,
                     "num_fit_classes": len(sorted_fit_pids),
@@ -540,7 +621,12 @@ def main(argv: list[str] | None = None) -> int:
         torch.save(
             {
                 "epoch": epoch,
+                "last_stride": last_stride,
+                "use_bnneck": use_bnneck,
                 "backbone_state": model.backbone.state_dict(),
+                "bnneck_state": (
+                    model.bnneck.state_dict() if model.bnneck is not None else None
+                ),
                 "splits_manifest_digest": split_digest,
                 "classifier_state": model.classifier.state_dict(),
                 "optimizer_state": optimizer.state_dict(),

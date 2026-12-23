@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 EMBED_FILES = [
     "configs/r18.yaml",
+    "configs/r18_bot.yaml",
     "core/__init__.py",
     "core/preprocess.py",
     "core/similarity.py",
@@ -77,15 +78,16 @@ from pathlib import Path
 WORK_DIR = Path(os.getenv("CV3_WORK_DIR", "/kaggle/working"))
 REPO_DIR = WORK_DIR / "cv3_repo"
 PRIVATE_DIR = WORK_DIR / "private"
-CHECKPOINTS_DIR = WORK_DIR / "checkpoints" / "r18"
+CHECKPOINTS_DIR = WORK_DIR / "checkpoints" / "r18_bot"
 RELEASE_DIR = REPO_DIR / "release"
 SPLITS_DIR = REPO_DIR / "splits"
 REPORTS_DIR = REPO_DIR / "reports"
 CACHE_DIR = PRIVATE_DIR / "cache"
 REVIEW_DIR = PRIVATE_DIR / "review"
 
-EPOCHS = int(os.getenv("CV3_EPOCHS", "12"))
-SAMPLER_P = int(os.getenv("CV3_P", "8"))
+TRAIN_CONFIG = os.getenv("CV3_CONFIG", "configs/r18_bot.yaml")
+EPOCHS = int(os.getenv("CV3_EPOCHS", "60"))
+SAMPLER_P = int(os.getenv("CV3_P", "16"))
 SAMPLER_K = int(os.getenv("CV3_K", "4"))
 SEED = int(os.getenv("CV3_SEED", "42"))
 OPEN_SEED = int(os.getenv("CV3_OPEN_SEED", "44"))
@@ -237,7 +239,7 @@ def main() -> int:
     if RUN_OVERFIT_CHECK:
         sh([
             sys.executable, "-m", "training.train",
-            "--config", "configs/r18.yaml",
+            "--config", TRAIN_CONFIG,
             "--root", str(market_dir),
             "--splits", str(SPLITS_DIR),
             "--out-dir", str(CHECKPOINTS_DIR),
@@ -249,7 +251,7 @@ def main() -> int:
     # 4. Full training (resumes automatically if last.pt exists)
     train_cmd = [
         sys.executable, "-m", "training.train",
-        "--config", "configs/r18.yaml",
+        "--config", TRAIN_CONFIG,
         "--root", str(market_dir),
         "--splits", str(SPLITS_DIR),
         "--out-dir", str(CHECKPOINTS_DIR),
@@ -382,12 +384,13 @@ def _build_notebook(sources: dict[str, str]) -> dict:
             WORK_DIR = Path("/kaggle/working")
             REPO_DIR = WORK_DIR / "cv3_repo"
             PRIVATE_DIR = WORK_DIR / "private"
-            CHECKPOINTS_DIR = WORK_DIR / "checkpoints" / "r18"
+            CHECKPOINTS_DIR = WORK_DIR / "checkpoints" / "r18_bot"
             RELEASE_DIR = REPO_DIR / "release"
             SPLITS_DIR = REPO_DIR / "splits"
             REPORTS_DIR = REPO_DIR / "reports"
             CACHE_DIR = PRIVATE_DIR / "cache"
             REVIEW_DIR = PRIVATE_DIR / "review"
+            TRAIN_CONFIG = "configs/r18_bot.yaml"  # or "configs/r18.yaml" for Run 1 reproduction
 
             SOURCES = json.loads({payload_json!r})
             for rel, content in SOURCES.items():
@@ -430,20 +433,20 @@ def _build_notebook(sources: dict[str, str]) -> dict:
         """),
         _md_cell("## 4 · Tiny-Subset Overfit Sanity Check (weights discarded afterward)"),
         _code_cell("""
-            run([sys.executable, "-m", "training.train", "--config", "configs/r18.yaml", "--root", str(MARKET_DIR), "--splits", str(SPLITS_DIR), "--out-dir", str(CHECKPOINTS_DIR), "--reports-dir", str(REPORTS_DIR), "--seed", "42", "--overfit-subset"])
+            run([sys.executable, "-m", "training.train", "--config", TRAIN_CONFIG, "--root", str(MARKET_DIR), "--splits", str(SPLITS_DIR), "--out-dir", str(CHECKPOINTS_DIR), "--reports-dir", str(REPORTS_DIR), "--seed", "42", "--overfit-subset"])
         """),
-        _md_cell("## 5 · Full ResNet-18 Training (CE + Batch-Hard Triplet, Resumable)"),
+        _md_cell("## 5 · Full ResNet-18 BoT Training (60 epochs, P=16xK=4, BNNeck, last_stride=1, Resumable)"),
         _code_cell("""
             train_cmd = [
                 sys.executable, "-m", "training.train",
-                "--config", "configs/r18.yaml",
+                "--config", TRAIN_CONFIG,
                 "--root", str(MARKET_DIR),
                 "--splits", str(SPLITS_DIR),
                 "--out-dir", str(CHECKPOINTS_DIR),
                 "--reports-dir", str(REPORTS_DIR),
                 "--seed", "42",
-                "--epochs", "12",
-                "--p", "8",
+                "--epochs", "60",
+                "--p", "16",
                 "--k", "4",
             ]
             last_ckpt = CHECKPOINTS_DIR / "last.pt"
