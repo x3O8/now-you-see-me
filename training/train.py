@@ -123,6 +123,11 @@ def _build_optimizer(
     head_params = [p for p in model.classifier.parameters() if p.requires_grad]
     if model.bnneck is not None:
         head_params.extend(p for p in model.bnneck.parameters() if p.requires_grad)
+    if getattr(model, "part_pool", None) is not None:
+        head_params.extend(p for p in model.part_pool.parameters() if p.requires_grad)
+    for mod_list_name in ("aux_bns", "aux_classifiers"):
+        for mod in getattr(model, mod_list_name, ()):
+            head_params.extend(p for p in mod.parameters() if p.requires_grad)
     return torch.optim.AdamW(
         [
             {"params": backbone_params, "lr": backbone_lr, "name": "backbone"},
@@ -166,6 +171,8 @@ def _run_overfit_sanity(
     use_bnneck: bool = False,
     pooling: str = "avg",
     ibn_a: bool = False,
+    part_stripes: int = 0,
+    aux_loss_weight: float = 0.0,
     classifier_type: str = "linear",
     cosface_scale: float = 30.0,
     cosface_margin: float = 0.25,
@@ -198,6 +205,7 @@ def _run_overfit_sanity(
         use_bnneck=use_bnneck,
         pooling=pooling,
         ibn_a=ibn_a,
+        part_stripes=part_stripes,
         classifier_type=classifier_type,
         cosface_scale=cosface_scale,
         cosface_margin=cosface_margin,
@@ -211,13 +219,18 @@ def _run_overfit_sanity(
     model.train()
     for step in range(steps):
         optimizer.zero_grad(set_to_none=True)
-        logits, z, raw_feat = model(x, return_raw=True, labels=y)
+        logits, z, raw_feat, aux_logits = model(x, return_raw=True, return_aux=True, labels=y)
         tri_inp = z if triplet_mode.startswith("cosine") else raw_feat
         tri_loss, tri_stats, _ = batch_hard_triplet_loss(
             tri_inp, y, margin=triplet_margin, mode=triplet_mode
         )
         ce_loss = F.cross_entropy(logits, y, label_smoothing=label_smoothing)
-        loss = ce_loss + triplet_weight * tri_loss
+        aux_loss = 0.0
+        if aux_logits and aux_loss_weight > 0.0:
+            aux_loss = sum(
+                F.cross_entropy(al, y, label_smoothing=label_smoothing) for al in aux_logits
+            ) / float(len(aux_logits))
+        loss = ce_loss + triplet_weight * tri_loss + aux_loss_weight * aux_loss
         loss.backward()
         optimizer.step()
         losses.append(float(loss.item()))
@@ -337,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
     pooling = str(cfg.get("model", {}).get("pooling", "avg"))
     ibn_a = bool(cfg.get("model", {}).get("ibn_a", False))
+    part_stripes = int(cfg.get("model", {}).get("part_stripes", 0))
     classifier_type = str(cfg.get("model", {}).get("classifier_type", "linear"))
     cosface_scale = float(cfg.get("model", {}).get("cosface_scale", 30.0))
     cosface_margin = float(cfg.get("model", {}).get("cosface_margin", 0.25))
@@ -350,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     margin = float(cfg["optim"]["triplet_margin"])
     triplet_weight = float(cfg["optim"].get("triplet_weight", 1.0))
     triplet_mode = str(cfg["optim"].get("triplet_mode", "cosine"))
+    aux_loss_weight = float(cfg["optim"].get("aux_loss_weight", 0.0))
     unfreeze_all = bool(cfg["optim"].get("unfreeze_all", False))
     unfreeze_after = int(cfg["optim"].get("unfreeze_layer3_after_epoch", 2))
     patience = int(cfg["optim"]["early_stop_patience"])
@@ -391,6 +406,8 @@ def main(argv: list[str] | None = None) -> int:
             use_bnneck=use_bnneck,
             pooling=pooling,
             ibn_a=ibn_a,
+            part_stripes=part_stripes,
+            aux_loss_weight=aux_loss_weight,
             classifier_type=classifier_type,
             cosface_scale=cosface_scale,
             cosface_margin=cosface_margin,
@@ -421,7 +438,8 @@ def main(argv: list[str] | None = None) -> int:
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
-        f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} cls={classifier_type} "
+        f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
+        f"aux_w={aux_loss_weight} cls={classifier_type} "
         f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
         f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
         f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
@@ -435,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         use_bnneck=use_bnneck,
         pooling=pooling,
         ibn_a=ibn_a,
+        part_stripes=part_stripes,
         classifier_type=classifier_type,
         cosface_scale=cosface_scale,
         cosface_margin=cosface_margin,
@@ -470,6 +489,12 @@ def main(argv: list[str] | None = None) -> int:
         layer3_unfrozen = bool(ckpt["layer3_unfrozen"])
         model.set_trainable_stage(unfreeze_layer3=layer3_unfrozen)
         model.backbone.load_state_dict(ckpt["backbone_state"])
+        if model.part_pool is not None and ckpt.get("part_pool_state") is not None:
+            model.part_pool.load_state_dict(ckpt["part_pool_state"])
+        if ckpt.get("aux_bns_state") is not None:
+            model.aux_bns.load_state_dict(ckpt["aux_bns_state"])
+        if ckpt.get("aux_classifiers_state") is not None:
+            model.aux_classifiers.load_state_dict(ckpt["aux_classifiers_state"])
         if model.bnneck is not None and ckpt.get("bnneck_state") is not None:
             model.bnneck.load_state_dict(ckpt["bnneck_state"])
         model.classifier.load_state_dict(ckpt["classifier_state"])
@@ -541,14 +566,25 @@ def main(argv: list[str] | None = None) -> int:
             with torch.amp.autocast(
                 device_type=device.type, enabled=use_amp
             ):
-                logits, z, raw_feat = model(images, return_raw=True)
+                logits, z, raw_feat, aux_logits = model(
+                    images, return_raw=True, return_aux=True, labels=labels
+                )
                 ce_loss = F.cross_entropy(logits, labels, label_smoothing=label_smoothing)
+                aux_loss = (
+                    sum(
+                        F.cross_entropy(al, labels, label_smoothing=label_smoothing)
+                        for al in aux_logits
+                    )
+                    / float(len(aux_logits))
+                    if (aux_logits and aux_loss_weight > 0.0)
+                    else 0.0
+                )
             # Matmul / cdist is autocast even for float inputs. Mine pairs outside AMP in FP32.
             tri_inp = z.float() if triplet_mode.startswith("cosine") else raw_feat.float()
             tri_loss, tri_stats, hardest = batch_hard_triplet_loss(
                 tri_inp, labels, margin=margin, mode=triplet_mode
             )
-            total_loss = ce_loss + triplet_weight * tri_loss
+            total_loss = ce_loss + triplet_weight * tri_loss + aux_loss_weight * aux_loss
 
             if not torch.isfinite(total_loss):
                 raise RuntimeError(f"Nonfinite loss at epoch {epoch}, update {updates}.")
@@ -646,7 +682,11 @@ def main(argv: list[str] | None = None) -> int:
                     "use_bnneck": use_bnneck,
                     "pooling": pooling,
                     "ibn_a": ibn_a,
+                    "part_stripes": part_stripes,
                     "backbone_state": model.backbone.state_dict(),
+                    "part_pool_state": (
+                        model.part_pool.state_dict() if model.part_pool is not None else None
+                    ),
                     "bnneck_state": (
                         model.bnneck.state_dict() if model.bnneck is not None else None
                     ),
@@ -667,7 +707,15 @@ def main(argv: list[str] | None = None) -> int:
                 "use_bnneck": use_bnneck,
                 "pooling": pooling,
                 "ibn_a": ibn_a,
+                "part_stripes": part_stripes,
                 "backbone_state": model.backbone.state_dict(),
+                "part_pool_state": (
+                    model.part_pool.state_dict() if model.part_pool is not None else None
+                ),
+                "aux_bns_state": model.aux_bns.state_dict() if part_stripes > 0 else None,
+                "aux_classifiers_state": (
+                    model.aux_classifiers.state_dict() if part_stripes > 0 else None
+                ),
                 "bnneck_state": (
                     model.bnneck.state_dict() if model.bnneck is not None else None
                 ),
@@ -700,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
             "use_amp": use_amp,
             "pooling": pooling,
             "ibn_a": ibn_a,
+            "part_stripes": part_stripes,
+            "aux_loss_weight": aux_loss_weight,
             "classifier_type": classifier_type,
             "triplet_mode": triplet_mode,
             "torch_version": torch.__version__,

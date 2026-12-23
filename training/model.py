@@ -91,6 +91,94 @@ def build_resnet18_backbone(
     return backbone
 
 
+class PartFusionPool(nn.Module):
+    """Global + N horizontal stripe GeM pooling fused cleanly back to 512-D.
+
+    Static vertical slicing works cleanly with ONNX opset 17 since input height is fixed at 256.
+    """
+
+    def __init__(
+        self,
+        num_stripes: int = 2,
+        in_channels: int = EMBEDDING_DIM,
+        out_dim: int = EMBEDDING_DIM,
+        pooling: str = "gem",
+    ) -> None:
+        super().__init__()
+        if num_stripes not in (2, 3, 4):
+            raise ValueError(f"num_stripes must be 2, 3, or 4, got {num_stripes}")
+        self.num_stripes = int(num_stripes)
+        self.pooling = str(pooling)
+        if pooling == "gem":
+            self.global_pool: nn.Module = GeMPool2d(p=3.0)
+            self.stripe_pools = nn.ModuleList([GeMPool2d(p=3.0) for _ in range(self.num_stripes)])
+        else:
+            self.global_pool = nn.AdaptiveAvgPool2d((1, 1))
+            self.stripe_pools = nn.ModuleList(
+                [nn.AdaptiveAvgPool2d((1, 1)) for _ in range(self.num_stripes)]
+            )
+        self.fuse = nn.Linear(in_channels * (1 + self.num_stripes), out_dim, bias=False)
+        nn.init.kaiming_normal_(self.fuse.weight, mode="fan_out", nonlinearity="linear")
+
+    def pool_parts(self, fmap: torch.Tensor) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        g = self.global_pool(fmap).flatten(1)
+        h = fmap.size(-2)
+        step = h // self.num_stripes
+        parts: list[torch.Tensor] = []
+        for i in range(self.num_stripes):
+            y0 = i * step
+            y1 = h if i == self.num_stripes - 1 else (i + 1) * step
+            parts.append(self.stripe_pools[i](fmap[:, :, y0:y1, :]).flatten(1))
+        return g, parts
+
+    def forward(self, fmap: torch.Tensor) -> torch.Tensor:
+        g, parts = self.pool_parts(fmap)
+        return self.fuse(torch.cat([g, *parts], dim=1))
+
+
+def build_resnet18_fmap_backbone(
+    pretrained: bool = True,
+    last_stride: int = 1,
+    ibn_a: bool = False,
+) -> nn.Module:
+    """ResNet-18 returning spatial feature map [B, 512, H, W] (no avgpool/fc)."""
+    backbone = build_resnet18_backbone(
+        pretrained=pretrained,
+        last_stride=last_stride,
+        pooling="avg",
+        ibn_a=ibn_a,
+    )
+    backbone.avgpool = nn.Identity()  # type: ignore[assignment]
+    backbone.fc = nn.Identity()  # type: ignore[assignment]
+    return backbone
+
+
+class ResNet18FmapWrapper(nn.Module):
+    """Wraps ResNet-18 conv stages (skipping avgpool/fc) to return [B, 512, H, W]."""
+
+    def __init__(self, backbone: nn.Module) -> None:
+        super().__init__()
+        self.conv1 = backbone.conv1
+        self.bn1 = backbone.bn1
+        self.relu = backbone.relu
+        self.maxpool = backbone.maxpool
+        self.layer1 = backbone.layer1
+        self.layer2 = backbone.layer2
+        self.layer3 = backbone.layer3
+        self.layer4 = backbone.layer4
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.conv1(x)
+        x = self.bn1(x)
+        x = self.relu(x)
+        x = self.maxpool(x)
+        x = self.layer1(x)
+        x = self.layer2(x)
+        x = self.layer3(x)
+        x = self.layer4(x)
+        return x
+
+
 class EmbeddingWrapper(nn.Module):
     """Exportable inference graph: image tensor [B, 3, 256, 128] -> L2-normalized [B, 512]."""
 
@@ -99,15 +187,19 @@ class EmbeddingWrapper(nn.Module):
         backbone: nn.Module,
         *,
         bnneck: nn.BatchNorm1d | None = None,
+        part_pool: PartFusionPool | None = None,
         eps: float = EPS,
     ) -> None:
         super().__init__()
         self.backbone = backbone
+        self.part_pool = part_pool
         self.bnneck = bnneck
         self.eps = float(eps)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         features = self.backbone(x)
+        if self.part_pool is not None:
+            features = self.part_pool(features)
         if self.bnneck is not None:
             features = self.bnneck(features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
@@ -140,7 +232,7 @@ class CosFaceLinear(nn.Module):
 
 
 class ReIDTrainModel(nn.Module):
-    """Fine-tuning wrapper combining 512-D backbone, optional BNNeck, and classifier head."""
+    """Fine-tuning wrapper combining 512-D backbone, optional part fusion, BNNeck, and classifier head."""
 
     def __init__(
         self,
@@ -153,6 +245,7 @@ class ReIDTrainModel(nn.Module):
         use_bnneck: bool = False,
         pooling: str = "avg",
         ibn_a: bool = False,
+        part_stripes: int = 0,
         classifier_type: str = "linear",
         cosface_scale: float = 30.0,
         cosface_margin: float = 0.25,
@@ -163,15 +256,42 @@ class ReIDTrainModel(nn.Module):
         self.use_bnneck = bool(use_bnneck)
         self.pooling = str(pooling)
         self.ibn_a = bool(ibn_a)
+        self.part_stripes = int(part_stripes)
         self.classifier_type = str(classifier_type)
         if self.classifier_type not in ("linear", "cosface"):
             raise ValueError(f"Unsupported classifier_type: {self.classifier_type!r}")
-        self.backbone = build_resnet18_backbone(
-            pretrained=pretrained,
-            last_stride=self.last_stride,
-            pooling=self.pooling,
-            ibn_a=self.ibn_a,
-        )
+        if self.part_stripes > 0:
+            raw_bb = build_resnet18_backbone(
+                pretrained=pretrained,
+                last_stride=self.last_stride,
+                pooling="avg",
+                ibn_a=self.ibn_a,
+            )
+            self.backbone: nn.Module = ResNet18FmapWrapper(raw_bb)
+            self.part_pool: PartFusionPool | None = PartFusionPool(
+                num_stripes=self.part_stripes, pooling=self.pooling
+            )
+            self.aux_bns = nn.ModuleList(
+                [nn.BatchNorm1d(EMBEDDING_DIM) for _ in range(1 + self.part_stripes)]
+            )
+            for bn in self.aux_bns:
+                nn.init.constant_(bn.weight, 1.0)
+                nn.init.constant_(bn.bias, 0.0)
+                bn.bias.requires_grad_(False)
+            self.aux_classifiers = nn.ModuleList(
+                [nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False) for _ in range(1 + self.part_stripes)]
+            )
+        else:
+            self.backbone = build_resnet18_backbone(
+                pretrained=pretrained,
+                last_stride=self.last_stride,
+                pooling=self.pooling,
+                ibn_a=self.ibn_a,
+            )
+            self.part_pool = None
+            self.aux_bns = nn.ModuleList()
+            self.aux_classifiers = nn.ModuleList()
+
         if self.use_bnneck:
             self.bnneck: nn.BatchNorm1d | None = nn.BatchNorm1d(EMBEDDING_DIM)
             nn.init.constant_(self.bnneck.weight, 1.0)
@@ -209,6 +329,15 @@ class ReIDTrainModel(nn.Module):
         if self.bnneck is not None:
             self.bnneck.weight.requires_grad_(True)
             self.bnneck.bias.requires_grad_(False)
+        if self.part_pool is not None:
+            for param in self.part_pool.parameters():
+                param.requires_grad = True
+        for bn in self.aux_bns:
+            bn.weight.requires_grad_(True)
+            bn.bias.requires_grad_(False)
+        for clf in self.aux_classifiers:
+            for param in clf.parameters():
+                param.requires_grad = True
         for param in self.classifier.parameters():
             param.requires_grad = True
         self.enforce_frozen_eval()
@@ -235,14 +364,20 @@ class ReIDTrainModel(nn.Module):
         x: torch.Tensor,
         *,
         return_raw: bool = False,
+        return_aux: bool = False,
         labels: torch.Tensor | None = None,
     ):
-        """Return (logits [B, C], normalized_metric_embeddings [B, 512][, raw_features]).
-
-        With BNNeck enabled, triplet loss operates on pre-BN pooled features while
-        cross-entropy operates on BNNeck outputs (Luo et al., Bag of Tricks for Re-ID).
-        """
-        features = self.backbone(x)
+        """Return (logits, z[, raw_features][, aux_logits_list])."""
+        aux_logits: list[torch.Tensor] = []
+        if self.part_pool is not None:
+            fmap = self.backbone(x)
+            g, parts = self.part_pool.pool_parts(fmap)
+            features = self.part_pool.fuse(torch.cat([g, *parts], dim=1))
+            if return_aux:
+                for feat_p, bn_p, clf_p in zip([g, *parts], self.aux_bns, self.aux_classifiers):
+                    aux_logits.append(clf_p(bn_p(feat_p)))
+        else:
+            features = self.backbone(x)
         cls_features = self.bnneck(features) if self.bnneck is not None else features
         if self.classifier_type == "cosface":
             logits = self.classifier(cls_features, labels=labels)
@@ -250,6 +385,8 @@ class ReIDTrainModel(nn.Module):
             logits = self.classifier(cls_features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         z = features / norm
+        if return_raw and return_aux:
+            return logits, z, features, aux_logits
         if return_raw:
             return logits, z, features
         return logits, z
@@ -257,6 +394,8 @@ class ReIDTrainModel(nn.Module):
     def extract_normalized(self, x: torch.Tensor) -> torch.Tensor:
         """Eval embedding matching EmbeddingWrapper / exported ONNX graph exactly."""
         features = self.backbone(x)
+        if self.part_pool is not None:
+            features = self.part_pool(features)
         if self.bnneck is not None:
             features = self.bnneck(features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)

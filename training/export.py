@@ -166,12 +166,30 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
         use_bnneck = bool(ckpt.get("use_bnneck", False))
         pooling = str(ckpt.get("pooling", "avg"))
         ibn_a = bool(ckpt.get("ibn_a", False))
-        backbone = build_resnet18_backbone(
-            pretrained=False,
-            last_stride=last_stride,
-            pooling=pooling,
-            ibn_a=ibn_a,
-        )
+        part_stripes = int(ckpt.get("part_stripes", 0))
+        part_pool = None
+        if part_stripes > 0:
+            from training.model import PartFusionPool, ResNet18FmapWrapper
+
+            raw_bb = build_resnet18_backbone(
+                pretrained=False,
+                last_stride=last_stride,
+                pooling="avg",
+                ibn_a=ibn_a,
+            )
+            backbone = ResNet18FmapWrapper(raw_bb)
+            part_pool = PartFusionPool(num_stripes=part_stripes, pooling=pooling)
+            part_pool_state = ckpt.get("part_pool_state")
+            if part_pool_state is None:
+                raise ValueError("Checkpoint has part_stripes>0 but missing part_pool_state.")
+            part_pool.load_state_dict(part_pool_state)
+        else:
+            backbone = build_resnet18_backbone(
+                pretrained=False,
+                last_stride=last_stride,
+                pooling=pooling,
+                ibn_a=ibn_a,
+            )
         backbone.load_state_dict(ckpt["backbone_state"])
         bnneck = None
         if use_bnneck:
@@ -180,16 +198,17 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
             if bnneck_state is None:
                 raise ValueError("Checkpoint has use_bnneck=True but missing bnneck_state.")
             bnneck.load_state_dict(bnneck_state)
-        return EmbeddingWrapper(backbone, bnneck=bnneck), {
+        return EmbeddingWrapper(backbone, bnneck=bnneck, part_pool=part_pool), {
             "source": (
-                f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} BoT (pooling={pooling}, BNNeck + metric loss)"
+                f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} BoT (pooling={pooling}, parts={part_stripes}, BNNeck + metric loss)"
                 if use_bnneck
-                else f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} (pooling={pooling}, CE + batch-hard triplet)"
+                else f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} (pooling={pooling}, parts={part_stripes}, CE + batch-hard triplet)"
             ),
             "last_stride": last_stride,
             "use_bnneck": use_bnneck,
             "pooling": pooling,
             "ibn_a": ibn_a,
+            "part_stripes": part_stripes,
             "checkpoint_epoch": int(ckpt.get("epoch", -1)),
             "selection_map": float(ckpt.get("selection_map", -1.0)),
             "selection_rank1": float(ckpt.get("selection_rank1", -1.0)),
