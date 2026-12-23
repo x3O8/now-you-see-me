@@ -5,7 +5,7 @@
   "machine_shape": "NvidiaTeslaT4",
   "gpu_budget_hours": 25.0,
   "max_iterations": null,
-  "total_gpu_seconds_used": 1350.0,
+  "total_gpu_seconds_used": 3000.0,
   "poll_interval_minutes": 15,
   "sealed_official_test": true,
   "gcs_download_note": "storage.googleapis.com is unreachable from this remote VM proxy; metrics/JSON are read via stdout markers in kaggle.log from www.kaggle.com/api/v1/kernels/output. Binary release/best.onnx must be downloaded from Kaggle UI or pushed directly from Kaggle on the final run.",
@@ -25,29 +25,29 @@
     "note": "Prior manual Run 1 baseline (excluded from the 25h AutoML budget)."
   },
   "current_run": {
-    "run_id": "exp03_gem_eucsoft",
-    "kernel_version": 2,
-    "config": "configs/exp03_gem_eucsoft.yaml",
+    "run_id": "exp04_ibn_a_gem_120ep",
+    "kernel_version": 3,
+    "config": "configs/exp04_ibn_a_gem_120ep.yaml",
     "seed": 42,
-    "started_at_utc": "2026-12-23T19:48:09Z",
+    "started_at_utc": "2026-12-23T20:32:12Z",
     "status": "queued",
-    "hypothesis": "GeM pooling (p=3.0, ReduceMean ONNX) + pre-BN Euclidean soft-margin batch-hard triplet (no dead hinges) + 80ep/8wp/15pat + RAM-cached 256x128 RGB + /tmp private dir.",
+    "hypothesis": "IBN-a (50% IN / 50% BN in layer1-layer3 bn1, preserving ImageNet weights) for cross-camera illumination invariance + extended 120ep/10wp/20pat cosine schedule (exp03 was still climbing at ep 80).",
     "run_final": false,
-    "commit_sha": "7601afa"
+    "commit_sha": "8544f3b"
   },
   "best_run": {
-    "run_id": "run2_r18_bot",
-    "config": "configs/r18_bot.yaml",
+    "run_id": "exp03_gem_eucsoft",
+    "config": "configs/exp03_gem_eucsoft.yaml",
     "seed": 42,
-    "best_selection_map": 0.83898,
-    "best_selection_rank1": 0.9364,
-    "cal_tau_5pct": 0.337562,
-    "cal_known_rejected_rate": 0.3463,
-    "cal_correct_id_rate": 0.6408,
-    "cal_misid_rate": 0.0129,
-    "onnx_sha256_prefix": "793b01d9d50052b4",
-    "kernel_version": 1,
-    "commit_sha": "86c6c77"
+    "best_selection_map": 0.8710407189675305,
+    "best_selection_rank1": 0.95087,
+    "cal_tau_5pct": 0.467343,
+    "cal_known_rejected_rate": 0.1877,
+    "cal_correct_id_rate": 0.8026,
+    "cal_misid_rate": 0.0097,
+    "onnx_sha256_prefix": "3e45d9068725590a",
+    "kernel_version": 2,
+    "commit_sha": "7601afa"
   },
   "runs": [
     {
@@ -84,7 +84,41 @@
       "cpu_1t_p50_ms": 59.108,
       "cpu_2t_p50_ms": 51.872,
       "commit_sha": "86c6c77",
-      "diagnosis": "Huge jump vs Run 1 (+26.38 pts sel mAP, known_rej dropped 80.58% -> 34.63%). However: CE hit near label-smoothing floor (~0.96), cosine triplet margin=0.3 had 52% dead hinges by ep 43, and PIL disk decoding bottlenecked epoch time at 26.1s with only 775MB VRAM; /kaggle/working/private uploaded 30k JPEGs as output."
+      "diagnosis": "Huge jump vs Run 1 (+26.38 pts sel mAP, known_rej dropped 80.58% -> 34.63%). CE neared label-smoothing floor (~0.96), cosine triplet margin=0.3 had 52% dead hinges by ep 43, and PIL disk decoding bottlenecked epoch time at 26.1s."
+    },
+    {
+      "run_id": "exp03_gem_eucsoft",
+      "kernel_version": 2,
+      "config": "configs/exp03_gem_eucsoft.yaml",
+      "seed": 42,
+      "status": "complete",
+      "started_at_utc": "2026-12-23T19:48:09Z",
+      "completed_detected_utc": "2026-12-23T20:30:29Z",
+      "train_seconds": 1494.23,
+      "estimated_gpu_seconds": 1650.0,
+      "epochs_completed": 80,
+      "best_epoch": 69,
+      "early_stopped": false,
+      "best_selection_map": 0.8710407189675305,
+      "best_selection_rank1": 0.95087,
+      "peak_selection_rank1": 0.9538,
+      "final_ce_loss": 1.0353,
+      "final_triplet_loss": 0.0131,
+      "final_active_hinge": 0.0,
+      "best_epoch_d_pos": 17.297,
+      "best_epoch_d_neg": 24.634,
+      "peak_vram_mb": 859.89,
+      "cal_tau_5pct": 0.467343,
+      "cal_strangers_accepted": "7/148 (4.73%)",
+      "cal_known_rejected": "58/309 (18.77%)",
+      "cal_correct_id": "248/309 (80.26%)",
+      "cal_misid": "3/309 (0.97%)",
+      "export_max_feature_abs_err": 1.974e-7,
+      "export_top5_agreement": 1.0,
+      "export_passed": true,
+      "onnx_sha256_prefix": "3e45d9068725590a",
+      "commit_sha": "7601afa",
+      "diagnosis": "GeM + pre-BN Euclidean soft-margin triplet crushed Run 2: +3.21 pts sel mAP (87.10%), +1.45 pts sel R1 (95.09%, peak 95.38%), cal known_rej cut nearly in half (34.63% -> 18.77%), correct_id 64.08% -> 80.26%, misid 4 -> 3. RAM cache sped epochs 26.1s -> 18.5s (1.41x). Still improving at ep 80 (no early stop)."
     }
   ]
 }
