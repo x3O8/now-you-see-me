@@ -164,10 +164,12 @@ def _run_overfit_sanity(
     *,
     last_stride: int = 2,
     use_bnneck: bool = False,
+    pooling: str = "avg",
     unfreeze_all: bool = False,
     label_smoothing: float = 0.0,
     triplet_margin: float = 0.2,
     triplet_weight: float = 1.0,
+    triplet_mode: str = "cosine",
 ) -> dict[str, Any]:
     """Overfit 4 PIDs x 4 images to catch broken labels, frozen stats, or sampler bugs."""
     seed_everything(seed)
@@ -190,6 +192,7 @@ def _run_overfit_sanity(
         pretrained=True,
         last_stride=last_stride,
         use_bnneck=use_bnneck,
+        pooling=pooling,
         unfreeze_all=unfreeze_all,
     ).to(device)
     if not unfreeze_all:
@@ -200,8 +203,11 @@ def _run_overfit_sanity(
     model.train()
     for step in range(steps):
         optimizer.zero_grad(set_to_none=True)
-        logits, z = model(x)
-        tri_loss, tri_stats, _ = batch_hard_triplet_loss(z, y, margin=triplet_margin)
+        logits, z, raw_feat = model(x, return_raw=True)
+        tri_inp = z if triplet_mode.startswith("cosine") else raw_feat
+        tri_loss, tri_stats, _ = batch_hard_triplet_loss(
+            tri_inp, y, margin=triplet_margin, mode=triplet_mode
+        )
         ce_loss = F.cross_entropy(logits, y, label_smoothing=label_smoothing)
         loss = ce_loss + triplet_weight * tri_loss
         loss.backward()
@@ -321,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     passes_per_epoch = int(cfg["sampler"].get("passes_per_epoch", 1))
     last_stride = int(cfg.get("model", {}).get("last_stride", 2))
     use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
+    pooling = str(cfg.get("model", {}).get("pooling", "avg"))
     epochs = int(args.epochs if args.epochs is not None else cfg["optim"]["epochs"])
     warmup_epochs = int(cfg["optim"].get("warmup_epochs", 0))
     min_lr_ratio = float(cfg["optim"].get("min_lr_ratio", 0.0))
@@ -330,11 +337,14 @@ def main(argv: list[str] | None = None) -> int:
     weight_decay = float(cfg["optim"]["weight_decay"])
     margin = float(cfg["optim"]["triplet_margin"])
     triplet_weight = float(cfg["optim"].get("triplet_weight", 1.0))
+    triplet_mode = str(cfg["optim"].get("triplet_mode", "cosine"))
     unfreeze_all = bool(cfg["optim"].get("unfreeze_all", False))
     unfreeze_after = int(cfg["optim"].get("unfreeze_layer3_after_epoch", 2))
     patience = int(cfg["optim"]["early_stop_patience"])
     use_amp_cfg = bool(cfg["optim"].get("use_amp", True))
     num_workers = int(cfg["optim"].get("num_workers", 2))
+    cache_in_ram = bool(cfg["optim"].get("cache_in_ram", False))
+    persistent_workers = bool(cfg["optim"].get("persistent_workers", False))
     max_epoch_budget_hours = float(cfg["optim"].get("max_epoch_budget_hours", 2.0))
     block_size = int(cfg.get("eval", {}).get("query_block_size", 64))
     color_jitter = float(cfg["augment"].get("color_jitter", 0.0))
@@ -367,10 +377,12 @@ def main(argv: list[str] | None = None) -> int:
             seed=seed,
             last_stride=last_stride,
             use_bnneck=use_bnneck,
+            pooling=pooling,
             unfreeze_all=unfreeze_all,
             label_smoothing=label_smoothing,
             triplet_margin=margin,
             triplet_weight=triplet_weight,
+            triplet_mode=triplet_mode,
         )
         return 0
 
@@ -383,7 +395,9 @@ def main(argv: list[str] | None = None) -> int:
         color_jitter=color_jitter,
         random_erasing_prob=random_erasing_prob,
     )
-    dataset = MarketTrainDataset(fit_records, pid_to_label, transform=train_tf)
+    dataset = MarketTrainDataset(
+        fit_records, pid_to_label, transform=train_tf, cache_in_ram=cache_in_ram
+    )
     sampler = PKBatchSampler(
         fit_records, p=p, k=k, seed=seed, passes_per_epoch=passes_per_epoch
     )
@@ -391,7 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
-        f"bnneck={use_bnneck} unfreeze_all={unfreeze_all} p={p} k={k} passes={passes_per_epoch} | "
+        f"bnneck={use_bnneck} pooling={pooling} triplet_mode={triplet_mode} "
+        f"unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} workers={num_workers} "
+        f"p={p} k={k} passes={passes_per_epoch} | "
         f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
         f"sel_q={len(sel_queries)} sel_g={len(sel_gallery)}"
     )
@@ -401,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         pretrained=True,
         last_stride=last_stride,
         use_bnneck=use_bnneck,
+        pooling=pooling,
         unfreeze_all=unfreeze_all,
     ).to(device)
     layer3_unfrozen = bool(unfreeze_all)
@@ -484,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             batch_sampler=sampler,
             num_workers=num_workers,
             pin_memory=(device.type == "cuda"),
+            prefetch_factor=(2 if num_workers > 0 else None),
         )
 
         ce_sum = 0.0
@@ -503,11 +521,12 @@ def main(argv: list[str] | None = None) -> int:
             with torch.amp.autocast(
                 device_type=device.type, enabled=use_amp
             ):
-                logits, z = model(images)
+                logits, z, raw_feat = model(images, return_raw=True)
                 ce_loss = F.cross_entropy(logits, labels, label_smoothing=label_smoothing)
-            # Matmul is autocast even for float inputs. Mine pairs outside AMP.
+            # Matmul / cdist is autocast even for float inputs. Mine pairs outside AMP in FP32.
+            tri_inp = z.float() if triplet_mode.startswith("cosine") else raw_feat.float()
             tri_loss, tri_stats, hardest = batch_hard_triplet_loss(
-                z.float(), labels, margin=margin
+                tri_inp, labels, margin=margin, mode=triplet_mode
             )
             total_loss = ce_loss + triplet_weight * tri_loss
 
@@ -586,7 +605,8 @@ def main(argv: list[str] | None = None) -> int:
             f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f} "
             f"hinge={row['active_hinge_fraction']:.2f} d+={row['mean_hard_pos']:.3f} "
             f"d-={row['mean_hard_neg']:.3f} | sel R1={row['selection_rank1']:.4f} "
-            f"mAP={row['selection_map']:.4f} | {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB"
+            f"mAP={row['selection_map']:.4f} | {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB",
+            flush=True,
         )
 
         # Strictly greater -> earlier epoch wins ties!
@@ -604,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                     "selection_rank1": float(sel_metrics["rank1"]),
                     "last_stride": last_stride,
                     "use_bnneck": use_bnneck,
+                    "pooling": pooling,
                     "backbone_state": model.backbone.state_dict(),
                     "bnneck_state": (
                         model.bnneck.state_dict() if model.bnneck is not None else None
@@ -623,6 +644,7 @@ def main(argv: list[str] | None = None) -> int:
                 "epoch": epoch,
                 "last_stride": last_stride,
                 "use_bnneck": use_bnneck,
+                "pooling": pooling,
                 "backbone_state": model.backbone.state_dict(),
                 "bnneck_state": (
                     model.bnneck.state_dict() if model.bnneck is not None else None
@@ -654,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
             "device": str(device),
             "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
             "use_amp": use_amp,
+            "pooling": pooling,
+            "triplet_mode": triplet_mode,
             "torch_version": torch.__version__,
             "best_epoch": best_epoch,
             "best_selection_map": best_map,

@@ -378,19 +378,37 @@ class MarketTrainDataset:
         records: list[MarketRecord],
         pid_to_label: dict[int, int],
         transform=None,
+        *,
+        cache_in_ram: bool = False,
     ) -> None:
         self.records = list(records)
         self.pid_to_label = dict(pid_to_label)
         self.transform = transform
+        self._cache: list[Image.Image] | None = None
+        if cache_in_ram:
+            from core.preprocess import IMAGE_HEIGHT, IMAGE_WIDTH
+
+            cached: list[Image.Image] = []
+            for rec in self.records:
+                with Image.open(rec.path) as img:
+                    img.load()
+                    rgb = ImageOps.exif_transpose(img).convert("RGB")
+                if rgb.size != (IMAGE_WIDTH, IMAGE_HEIGHT):
+                    rgb = rgb.resize((IMAGE_WIDTH, IMAGE_HEIGHT), Image.Resampling.BILINEAR)
+                cached.append(rgb)
+            self._cache = cached
 
     def __len__(self) -> int:
         return len(self.records)
 
     def __getitem__(self, idx: int):
         rec = self.records[idx]
-        with Image.open(rec.path) as img:
-            img.load()
-            rgb = ImageOps.exif_transpose(img).convert("RGB")
+        if self._cache is not None:
+            rgb = self._cache[idx].copy()
+        else:
+            with Image.open(rec.path) as img:
+                img.load()
+                rgb = ImageOps.exif_transpose(img).convert("RGB")
         if self.transform is not None:
             tensor = self.transform(rgb)
         else:

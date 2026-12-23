@@ -164,7 +164,12 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
             raise ValueError("Best checkpoint split digest mismatch. Re-train before export.")
         last_stride = int(ckpt.get("last_stride", 2))
         use_bnneck = bool(ckpt.get("use_bnneck", False))
-        backbone = build_resnet18_backbone(pretrained=False, last_stride=last_stride)
+        pooling = str(ckpt.get("pooling", "avg"))
+        backbone = build_resnet18_backbone(
+            pretrained=False,
+            last_stride=last_stride,
+            pooling=pooling,
+        )
         backbone.load_state_dict(ckpt["backbone_state"])
         bnneck = None
         if use_bnneck:
@@ -175,12 +180,13 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
             bnneck.load_state_dict(bnneck_state)
         return EmbeddingWrapper(backbone, bnneck=bnneck), {
             "source": (
-                "fine-tuned resnet18 BoT (BNNeck + label smoothing + batch-hard triplet)"
+                f"fine-tuned resnet18 BoT (pooling={pooling}, BNNeck + metric loss)"
                 if use_bnneck
-                else "fine-tuned resnet18 (CE + batch-hard triplet)"
+                else f"fine-tuned resnet18 (pooling={pooling}, CE + batch-hard triplet)"
             ),
             "last_stride": last_stride,
             "use_bnneck": use_bnneck,
+            "pooling": pooling,
             "checkpoint_epoch": int(ckpt.get("epoch", -1)),
             "selection_map": float(ckpt.get("selection_map", -1.0)),
             "selection_rank1": float(ckpt.get("selection_rank1", -1.0)),

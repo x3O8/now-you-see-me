@@ -11,20 +11,41 @@ EMBEDDING_DIM = 512
 EPS = 1e-12
 
 
-def build_resnet18_backbone(pretrained: bool = True, last_stride: int = 2) -> nn.Module:
+class GeMPool2d(nn.Module):
+    """Generalized Mean Pooling (Radenovic et al.) — ONNX opset 17 friendly."""
+
+    def __init__(self, p: float = 3.0, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.p = nn.Parameter(torch.ones(1) * float(p))
+        self.eps = float(eps)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        p = self.p.clamp(1.0, 6.0)
+        return x.clamp_min(self.eps).pow(p).mean(dim=(-2, -1), keepdim=True).pow(1.0 / p)
+
+
+def build_resnet18_backbone(
+    pretrained: bool = True,
+    last_stride: int = 2,
+    pooling: str = "avg",
+) -> nn.Module:
     """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features).
 
     Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
-    with zero extra parameters.
+    with zero extra parameters. Setting pooling='gem' replaces avgpool with learnable GeM.
     """
     if last_stride not in (1, 2):
         raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
+    if pooling not in ("avg", "gem"):
+        raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
     weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
     backbone = resnet18(weights=weights)
     if last_stride == 1:
         backbone.layer4[0].conv1.stride = (1, 1)
         if backbone.layer4[0].downsample is not None:
             backbone.layer4[0].downsample[0].stride = (1, 1)
+    if pooling == "gem":
+        backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
     backbone.fc = nn.Identity()
     return backbone
 
@@ -64,13 +85,17 @@ class ReIDTrainModel(nn.Module):
         last_stride: int = 2,
         unfreeze_all: bool = False,
         use_bnneck: bool = False,
+        pooling: str = "avg",
     ) -> None:
         super().__init__()
         self.last_stride = int(last_stride)
         self.unfreeze_all = bool(unfreeze_all)
         self.use_bnneck = bool(use_bnneck)
+        self.pooling = str(pooling)
         self.backbone = build_resnet18_backbone(
-            pretrained=pretrained, last_stride=self.last_stride
+            pretrained=pretrained,
+            last_stride=self.last_stride,
+            pooling=self.pooling,
         )
         if self.use_bnneck:
             self.bnneck: nn.BatchNorm1d | None = nn.BatchNorm1d(EMBEDDING_DIM)
@@ -124,8 +149,13 @@ class ReIDTrainModel(nn.Module):
             self.enforce_frozen_eval()
         return self
 
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return (logits [B, C], normalized_metric_embeddings [B, 512]).
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        return_raw: bool = False,
+    ):
+        """Return (logits [B, C], normalized_metric_embeddings [B, 512][, raw_features]).
 
         With BNNeck enabled, triplet loss operates on pre-BN pooled features while
         cross-entropy operates on BNNeck outputs (Luo et al., Bag of Tricks for Re-ID).
@@ -135,6 +165,8 @@ class ReIDTrainModel(nn.Module):
         logits = self.classifier(cls_features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         z = features / norm
+        if return_raw:
+            return logits, z, features
         return logits, z
 
     def extract_normalized(self, x: torch.Tensor) -> torch.Tensor:
@@ -150,15 +182,28 @@ def batch_hard_triplet_loss(
     z: torch.Tensor,
     labels: torch.Tensor,
     margin: float = 0.2,
+    *,
+    mode: str = "cosine",
 ) -> tuple[torch.Tensor, dict[str, float], list[dict[str, float | int]]]:
-    """Exact batch-hard triplet loss over unit-normalized embeddings (Guide 01 §5).
+    """Batch-hard triplet loss supporting cosine/euclidean and hard/soft margin.
 
-    Returns:
-        (triplet_loss, stats, hardest_pairs)
+    mode:
+      - 'cosine': exact legacy cosine distance 1 - z@z.T with hard hinge margin
+      - 'cosine_soft': cosine distance with softplus(d+ - d-) (no dead hinges)
+      - 'euclidean': Euclidean distance on features with hard hinge margin
+      - 'euclidean_soft': Euclidean distance with softplus(d+ - d-) (FastReID/BoT default)
     """
     if z.ndim != 2:
         raise ValueError(f"Expected 2-D embedding batch, got shape {tuple(z.shape)}.")
-    d_mat = (1.0 - z @ z.T).clamp(0.0, 2.0)
+    if mode not in ("cosine", "cosine_soft", "euclidean", "euclidean_soft"):
+        raise ValueError(f"Unsupported triplet mode: {mode!r}")
+
+    if mode.startswith("cosine"):
+        d_mat = (1.0 - z @ z.T).clamp(0.0, 2.0)
+    else:
+        sq = (z * z).sum(dim=1, keepdim=True)
+        d_mat = (sq + sq.T - 2.0 * (z @ z.T)).clamp_min(1e-12).sqrt()
+
     same = labels[:, None] == labels[None, :]
     eye = torch.eye(len(z), device=z.device, dtype=torch.bool)
     pos = same & ~eye
@@ -173,12 +218,17 @@ def batch_hard_triplet_loss(
     hard_pos, hard_pos_idx = pos_dists.max(dim=1)
     hard_neg, hard_neg_idx = neg_dists.min(dim=1)
 
-    hinge = F.relu(hard_pos - hard_neg + float(margin))
+    if mode.endswith("_soft"):
+        hinge = F.softplus(hard_pos - hard_neg)
+        active_frac = float((hard_pos > hard_neg).float().mean().detach().item())
+    else:
+        hinge = F.relu(hard_pos - hard_neg + float(margin))
+        active_frac = float((hinge > 0).float().mean().detach().item())
     loss = hinge.mean()
 
     stats = {
         "triplet_loss": float(loss.detach().item()),
-        "active_hinge_fraction": float((hinge > 0).float().mean().detach().item()),
+        "active_hinge_fraction": active_frac,
         "mean_hard_pos": float(hard_pos.mean().detach().item()),
         "mean_hard_neg": float(hard_neg.mean().detach().item()),
     }

@@ -1,0 +1,54 @@
+# CV-3 AutoML Exp 03 — GeM Pooling + Pre-BN Euclidean Soft-Margin Triplet
+# Hypothesis vs Run 2 (83.90% sel mAP, 93.64% sel R1, 34.63% cal known_rej @ 5% stranger):
+#   1. Replace global average pooling with learnable GeM pooling (p=3.0 init, ONNX ReduceMean)
+#      to focus on discriminative body/clothing regions on the 16x8 layer4 grid.
+#   2. Replace hard-margin cosine triplet (dead hinges=0.52 by ep 43) with pre-BN Euclidean
+#      soft-margin triplet (softplus(d+ - d-)), eliminating zero-gradient pairs and widening
+#      inter-class vs intra-class separation for open-set rejection.
+#   3. Longer cosine schedule (80 ep, warmup 8, patience 15) + RAM-cached 256x128 RGB images.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp03_gem_eucsoft
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 80
+  warmup_epochs: 8
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 15
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

@@ -82,8 +82,8 @@ from pathlib import Path
 
 WORK_DIR = Path(os.getenv("CV3_WORK_DIR", "/kaggle/working"))
 REPO_DIR = WORK_DIR / "cv3_repo"
-PRIVATE_DIR = WORK_DIR / "private"
-CHECKPOINTS_DIR = WORK_DIR / "checkpoints" / "r18_bot"
+PRIVATE_DIR = Path(os.getenv("CV3_PRIVATE_DIR", "/tmp/cv3_private"))
+CHECKPOINTS_DIR = Path(os.getenv("CV3_CHECKPOINTS_DIR", "/tmp/cv3_checkpoints/run"))
 RELEASE_DIR = REPO_DIR / "release"
 SPLITS_DIR = REPO_DIR / "splits"
 REPORTS_DIR = REPO_DIR / "reports"
@@ -275,8 +275,16 @@ def print_summary() -> None:
             f"best_epoch={{best_ep}}/{{len(hist)}} | sel_mAP={{tlog.get('best_selection_map', 0)*100:.2f}}% | "
             f"sel_R1={{best_r1}} | train_sec={{sum(float(r.get('epoch_seconds', 0.0)) for r in hist):.1f}}s"
         )
+    summary_path = WORK_DIR / "automl_summary.json"
+    if summary_path.is_file():
+        print("=== AUTOML_SUMMARY_JSON_START ===")
+        print(summary_path.read_text(encoding="utf-8").strip())
+        print("=== AUTOML_SUMMARY_JSON_END ===")
     final_path = REPORTS_DIR / "final_results.json"
     if RUN_FINAL and final_path.is_file():
+        print("=== FINAL_RESULTS_JSON_START ===")
+        print(final_path.read_text(encoding="utf-8").strip())
+        print("=== FINAL_RESULTS_JSON_END ===")
         data = json.loads(final_path.read_text(encoding="utf-8"))
         print("\\n=== CV-3 FINAL RESULTS SUMMARY ===")
         for name, m in data["models"].items():
