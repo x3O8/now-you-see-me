@@ -1,0 +1,40 @@
+{
+  "kernel_slug": "eatradium/cv3-automl-r18",
+  "kernel_url": "https://www.kaggle.com/code/eatradium/cv3-automl-r18",
+  "branch": "automl/kaggle-iterations",
+  "machine_shape": "NvidiaTeslaT4",
+  "gpu_budget_hours": 25.0,
+  "max_iterations": null,
+  "total_gpu_seconds_used": 0.0,
+  "poll_interval_minutes": 15,
+  "sealed_official_test": true,
+  "trigger_id": "0e614b57-e4b5-5dea-b3e7-166f08ede8ef",
+  "baseline_reference": {
+    "run_id": "run1_r18",
+    "config": "configs/r18.yaml",
+    "best_epoch": 12,
+    "best_selection_map": 0.5752290355907943,
+    "best_selection_rank1": 0.72832,
+    "train_seconds": 72.94,
+    "note": "Prior manual Run 1 baseline (excluded from the 25h AutoML budget)."
+  },
+  "current_run": {
+    "run_id": "run2_r18_bot",
+    "kernel_version": 1,
+    "config": "configs/r18_bot.yaml",
+    "started_at_utc": "2026-12-23T18:56:48Z",
+    "status": "queued",
+    "hypothesis": "Baseline Run 2 Bag-of-Tricks recipe: full backbone unfrozen from epoch 1, last_stride=1 (16x8), BNNeck, label smoothing 0.1, P=16xK=4x4 passes, ColorJitter 0.2, RandomErasing 0.5, 5-ep warmup + cosine 60 ep, margin 0.3, triplet_weight 1.5.",
+    "run_final": false,
+    "commit_sha": null
+  },
+  "best_run": {
+    "run_id": "run1_r18",
+    "config": "configs/r18.yaml",
+    "best_selection_map": 0.5752290355907943,
+    "best_selection_rank1": 0.72832,
+    "kernel_version": null,
+    "commit_sha": "cac5b8e"
+  },
+  "runs": []
+}

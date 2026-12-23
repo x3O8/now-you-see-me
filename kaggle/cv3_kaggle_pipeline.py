@@ -35,14 +35,19 @@ CACHE_DIR = PRIVATE_DIR / "cache"
 REVIEW_DIR = PRIVATE_DIR / "review"
 
 TRAIN_CONFIG = os.getenv("CV3_CONFIG", "configs/r18_bot.yaml")
-EPOCHS = int(os.getenv("CV3_EPOCHS", "60"))
-SAMPLER_P = int(os.getenv("CV3_P", "16"))
-SAMPLER_K = int(os.getenv("CV3_K", "4"))
+EPOCHS_OVERRIDE = os.getenv("CV3_EPOCHS")
+SAMPLER_P_OVERRIDE = os.getenv("CV3_P")
+SAMPLER_K_OVERRIDE = os.getenv("CV3_K")
 SEED = int(os.getenv("CV3_SEED", "42"))
 OPEN_SEED = int(os.getenv("CV3_OPEN_SEED", "44"))
 CALIBRATION_SEED = int(os.getenv("CV3_CAL_SEED", "43"))
 RUN_OVERFIT_CHECK = os.getenv("CV3_OVERFIT_CHECK", "1") == "1"
+RUN_EXPORT = os.getenv("CV3_RUN_EXPORT", "1") == "1"
+RUN_CALIBRATE = os.getenv("CV3_RUN_CALIBRATE", "1") == "1"
+RUN_FINAL = os.getenv("CV3_RUN_FINAL", "1") == "1"
+RUN_ERRORS = os.getenv("CV3_RUN_ERRORS", "1") == "1"
 RUN_BENCH = os.getenv("CV3_RUN_BENCH", "1") == "1"
+PACKAGE_BUNDLES = os.getenv("CV3_PACKAGE_BUNDLES", "1") == "1"
 BENCH_ITERS = int(os.getenv("CV3_BENCH_ITERS", "200"))
 
 OFFICIAL_GDRIVE_ID = "0B8-rUzbwVRk0c054eEozWG9COHM"
@@ -140,9 +145,82 @@ def package_outputs() -> tuple[Path, Path]:
     return safe_zip, priv_zip
 
 
+def copy_lightweight_reports() -> Path:
+    out_dir = WORK_DIR / "automl_reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "training_log.json",
+        "training_curve.csv",
+        "training_curve.png",
+        "calibration_report.json",
+        "calibration_curve_baseline.csv",
+        "calibration_curve_best.csv",
+        "calibration_curves.png",
+        "export_parity.json",
+        "baseline_selection_retrieval.json",
+        "benchmark_kaggle_cpu.json",
+        "data_provenance.json",
+        "final_results.json",
+    ):
+        src = REPORTS_DIR / name
+        if src.is_file():
+            shutil.copy2(src, out_dir / name)
+
+    summary: dict[str, object] = {
+        "config": TRAIN_CONFIG,
+        "seed": SEED,
+        "run_final": RUN_FINAL,
+    }
+    tlog_path = REPORTS_DIR / "training_log.json"
+    if tlog_path.is_file():
+        tlog = json.loads(tlog_path.read_text(encoding="utf-8"))
+        hist = tlog.get("history") or []
+        best_ep = tlog.get("best_epoch")
+        best_row = next((r for r in hist if r.get("epoch") == best_ep), None)
+        summary["training"] = {
+            "best_epoch": best_ep,
+            "best_selection_map": tlog.get("best_selection_map"),
+            "best_selection_rank1": best_row.get("selection_rank1") if best_row else None,
+            "epochs_completed": len(hist),
+            "total_epoch_seconds": round(sum(float(r.get("epoch_seconds", 0.0)) for r in hist), 2),
+            "gpu_name": tlog.get("gpu_name"),
+            "torch_version": tlog.get("torch_version"),
+            "peak_vram_mb": max((float(r.get("peak_vram_mb", 0.0)) for r in hist), default=0.0),
+        }
+    cal_path = REPORTS_DIR / "calibration_report.json"
+    if cal_path.is_file():
+        cal = json.loads(cal_path.read_text(encoding="utf-8"))
+        best_cal = (cal.get("models") or {}).get("best") or {}
+        summary["calibration_best"] = {
+            "distance_limit": best_cal.get("distance_limit"),
+            "budget_fallback_reject_all": best_cal.get("budget_fallback_reject_all"),
+            "operating_point": best_cal.get("operating_point"),
+            "budgets": best_cal.get("budgets"),
+        }
+    parity_path = REPORTS_DIR / "export_parity.json"
+    if parity_path.is_file():
+        summary["export_parity"] = json.loads(parity_path.read_text(encoding="utf-8"))
+
+    summary_path = WORK_DIR / "automl_summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary_path
+
+
 def print_summary() -> None:
+    tlog_path = REPORTS_DIR / "training_log.json"
+    if tlog_path.is_file():
+        tlog = json.loads(tlog_path.read_text(encoding="utf-8"))
+        hist = tlog.get("history") or []
+        best_ep = tlog.get("best_epoch")
+        best_row = next((r for r in hist if r.get("epoch") == best_ep), None)
+        best_r1 = f"{best_row['selection_rank1']*100:.2f}%" if best_row else "n/a"
+        print(
+            f"\n=== CV-3 SELECTION SUMMARY ({TRAIN_CONFIG}) ===\n"
+            f"best_epoch={best_ep}/{len(hist)} | sel_mAP={tlog.get('best_selection_map', 0)*100:.2f}% | "
+            f"sel_R1={best_r1} | train_sec={sum(float(r.get('epoch_seconds', 0.0)) for r in hist):.1f}s"
+        )
     final_path = REPORTS_DIR / "final_results.json"
-    if final_path.is_file():
+    if RUN_FINAL and final_path.is_file():
         data = json.loads(final_path.read_text(encoding="utf-8"))
         print("\n=== CV-3 FINAL RESULTS SUMMARY ===")
         for name, m in data["models"].items():
@@ -206,63 +284,70 @@ def main() -> int:
         "--out-dir", str(CHECKPOINTS_DIR),
         "--reports-dir", str(REPORTS_DIR),
         "--seed", str(SEED),
-        "--epochs", str(EPOCHS),
-        "--p", str(SAMPLER_P),
-        "--k", str(SAMPLER_K),
     ]
+    if EPOCHS_OVERRIDE:
+        train_cmd.extend(["--epochs", str(int(EPOCHS_OVERRIDE))])
+    if SAMPLER_P_OVERRIDE:
+        train_cmd.extend(["--p", str(int(SAMPLER_P_OVERRIDE))])
+    if SAMPLER_K_OVERRIDE:
+        train_cmd.extend(["--k", str(int(SAMPLER_K_OVERRIDE))])
     last_ckpt = CHECKPOINTS_DIR / "last.pt"
     if last_ckpt.is_file():
         train_cmd.extend(["--resume", str(last_ckpt)])
     sh(train_cmd)
 
     # 5. Export both encoders to self-contained FP32 ONNX + 32-image parity gate
-    sh([
-        sys.executable, "-m", "training.export",
-        "--models", "baseline", "best",
-        "--best-ckpt", str(CHECKPOINTS_DIR / "best.pt"),
-        "--root", str(market_dir),
-        "--splits", str(SPLITS_DIR),
-        "--out", str(RELEASE_DIR),
-        "--reports-dir", str(REPORTS_DIR),
-    ])
+    if RUN_EXPORT:
+        sh([
+            sys.executable, "-m", "training.export",
+            "--models", "baseline", "best",
+            "--best-ckpt", str(CHECKPOINTS_DIR / "best.pt"),
+            "--root", str(market_dir),
+            "--splits", str(SPLITS_DIR),
+            "--out", str(RELEASE_DIR),
+            "--reports-dir", str(REPORTS_DIR),
+        ])
 
     # 6. Independent calibration on 120 reserved IDs -> release/frozen.json
-    sh([
-        sys.executable, "-m", "evaluation.calibrate",
-        "--partition", "calibration",
-        "--models", "baseline", "best",
-        "--release-dir", str(RELEASE_DIR),
-        "--root", str(market_dir),
-        "--splits", str(SPLITS_DIR),
-        "--reports-dir", str(REPORTS_DIR),
-        "--cache-dir", str(CACHE_DIR),
-        "--seed", str(CALIBRATION_SEED),
-    ])
+    if RUN_CALIBRATE and RUN_EXPORT:
+        sh([
+            sys.executable, "-m", "evaluation.calibrate",
+            "--partition", "calibration",
+            "--models", "baseline", "best",
+            "--release-dir", str(RELEASE_DIR),
+            "--root", str(market_dir),
+            "--splits", str(SPLITS_DIR),
+            "--reports-dir", str(REPORTS_DIR),
+            "--cache-dir", str(CACHE_DIR),
+            "--seed", str(CALIBRATION_SEED),
+        ])
 
-    # 7. Sealed official final evaluation (requires release/frozen.json checksums)
-    sh([
-        sys.executable, "-m", "evaluation.final",
-        "--manifest", str(RELEASE_DIR / "frozen.json"),
-        "--root", str(market_dir),
-        "--splits", str(SPLITS_DIR),
-        "--reports-dir", str(REPORTS_DIR),
-        "--cache-dir", str(CACHE_DIR),
-        "--open-seed", str(OPEN_SEED),
-    ])
+    # 7. Sealed official final evaluation (requires explicit CV3_RUN_FINAL=1 and frozen.json)
+    if RUN_FINAL and RUN_CALIBRATE and RUN_EXPORT:
+        sh([
+            sys.executable, "-m", "evaluation.final",
+            "--manifest", str(RELEASE_DIR / "frozen.json"),
+            "--root", str(market_dir),
+            "--splits", str(SPLITS_DIR),
+            "--reports-dir", str(REPORTS_DIR),
+            "--cache-dir", str(CACHE_DIR),
+            "--open-seed", str(OPEN_SEED),
+        ])
 
     # 8. 5 genuine mismatches (local panels in private/review, text records in reports/)
-    sh([
-        sys.executable, "-m", "evaluation.errors",
-        "--manifest", str(RELEASE_DIR / "frozen.json"),
-        "--root", str(market_dir),
-        "--splits", str(SPLITS_DIR),
-        "--out", str(REVIEW_DIR),
-        "--reports-dir", str(REPORTS_DIR),
-        "--cache-dir", str(CACHE_DIR),
-    ])
+    if RUN_ERRORS and RUN_FINAL and RUN_CALIBRATE and RUN_EXPORT:
+        sh([
+            sys.executable, "-m", "evaluation.errors",
+            "--manifest", str(RELEASE_DIR / "frozen.json"),
+            "--root", str(market_dir),
+            "--splits", str(SPLITS_DIR),
+            "--out", str(REVIEW_DIR),
+            "--reports-dir", str(REPORTS_DIR),
+            "--cache-dir", str(CACHE_DIR),
+        ])
 
     # 9. CPU ONNX thread sweep (1, 2, 4 threads)
-    if RUN_BENCH:
+    if RUN_BENCH and RUN_EXPORT:
         sh([
             sys.executable, "-m", "evaluation.bench",
             "--onnx", str(RELEASE_DIR / "best.onnx"),
@@ -271,11 +356,14 @@ def main() -> int:
             "--out", str(REPORTS_DIR / "benchmark_kaggle_cpu.json"),
         ])
 
-    safe_zip, priv_zip = package_outputs()
+    summary_path = copy_lightweight_reports()
     print_summary()
-    print(f"\nDownloadable SAFE bundle (copy into repo): {safe_zip} ({safe_zip.stat().st_size / 1e6:.1f} MB)")
-    if priv_zip.exists():
-        print(f"Downloadable PRIVATE panels (DO NOT COMMIT): {priv_zip} ({priv_zip.stat().st_size / 1e6:.1f} MB)")
+    print(f"AutoML summary: {summary_path}")
+    if PACKAGE_BUNDLES:
+        safe_zip, priv_zip = package_outputs()
+        print(f"\nDownloadable SAFE bundle (copy into repo): {safe_zip} ({safe_zip.stat().st_size / 1e6:.1f} MB)")
+        if priv_zip.exists():
+            print(f"Downloadable PRIVATE panels (DO NOT COMMIT): {priv_zip} ({priv_zip.stat().st_size / 1e6:.1f} MB)")
     return 0
 
 
