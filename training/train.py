@@ -73,6 +73,8 @@ def _extract_embeddings_torch(
     records: list[MarketRecord],
     device: torch.device,
     batch_size: int = 64,
+    *,
+    flip_tta: bool = False,
 ) -> np.ndarray:
     """Extract L2-normalized float32 embeddings matching exported ONNX graph."""
     model.eval()
@@ -82,10 +84,15 @@ def _extract_embeddings_torch(
             batch_recs = records[start : start + batch_size]
             arr = np.stack([preprocess_pil(r.path) for r in batch_recs], axis=0)
             x = torch.from_numpy(arr).to(device=device, dtype=torch.float32)
-            z = model.extract_normalized(x).cpu().numpy().astype(np.float32)
-            if not np.all(np.isfinite(z)):
+            z = model.extract_normalized(x)
+            if flip_tta:
+                zf = model.extract_normalized(torch.flip(x, dims=[3]))
+                z = z + zf
+                z = z / torch.linalg.norm(z, ord=2, dim=1, keepdim=True).clamp_min(1e-12)
+            z_np = z.cpu().numpy().astype(np.float32)
+            if not np.all(np.isfinite(z_np)):
                 raise RuntimeError("Nonfinite embedding encountered during evaluation.")
-            feats.append(z)
+            feats.append(z_np)
     if not feats:
         return np.empty((0, 512), dtype=np.float32)
     return np.ascontiguousarray(np.concatenate(feats, axis=0), dtype=np.float32)
@@ -97,9 +104,11 @@ def _evaluate_selection(
     gallery_records: list[MarketRecord],
     device: torch.device,
     block_size: int = 64,
+    *,
+    flip_tta: bool = False,
 ) -> dict[str, Any]:
-    q_emb = _extract_embeddings_torch(model, query_records, device=device)
-    g_emb = _extract_embeddings_torch(model, gallery_records, device=device)
+    q_emb = _extract_embeddings_torch(model, query_records, device=device, flip_tta=flip_tta)
+    g_emb = _extract_embeddings_torch(model, gallery_records, device=device, flip_tta=flip_tta)
     return evaluate_market_retrieval(
         query_embeddings=q_emb,
         query_pids=[r.pid for r in query_records],
@@ -111,6 +120,32 @@ def _evaluate_selection(
         gallery_filenames=[r.filename for r in gallery_records],
         block_size=block_size,
     )
+
+
+class _ModelEMA:
+    """Lightweight EMA tracker over inference modules (backbone, part_pool, bnneck)."""
+
+    def __init__(self, model: ReIDTrainModel, decay: float = 0.998) -> None:
+        import copy
+
+        self.decay = float(decay)
+        self.ema_model = copy.deepcopy(model).eval()
+        for p in self.ema_model.parameters():
+            p.requires_grad_(False)
+        self.updates = 0
+
+    @torch.no_grad()
+    def update(self, model: ReIDTrainModel) -> None:
+        self.updates += 1
+        # Gentle ramp early so random/warmup states don't pollute shadow weights.
+        d = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))
+        msd = model.state_dict()
+        for k, v in self.ema_model.state_dict().items():
+            src = msd[k]
+            if v.dtype.is_floating_point:
+                v.mul_(d).add_(src.detach(), alpha=1.0 - d)
+            else:
+                v.copy_(src)
 
 
 def _build_optimizer(
@@ -376,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
     block_size = int(cfg.get("eval", {}).get("query_block_size", 64))
     color_jitter = float(cfg["augment"].get("color_jitter", 0.0))
     random_erasing_prob = float(cfg["augment"].get("random_erasing_prob", 0.0))
+    random_grayscale_prob = float(cfg["augment"].get("random_grayscale_prob", 0.0))
+    random_erasing_value = cfg["augment"].get("random_erasing_value", 0.0)
+    ema_decay = float(cfg["optim"].get("ema_decay", 0.0))
 
     if args.device == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -427,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
         random_crop_padding=int(cfg["augment"]["random_crop_padding"]),
         color_jitter=color_jitter,
         random_erasing_prob=random_erasing_prob,
+        random_grayscale_prob=random_grayscale_prob,
+        random_erasing_value=random_erasing_value,
     )
     dataset = MarketTrainDataset(
         fit_records, pid_to_label, transform=train_tf, cache_in_ram=cache_in_ram
@@ -439,7 +479,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
         f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
-        f"aux_w={aux_loss_weight} cls={classifier_type} "
+        f"aux_w={aux_loss_weight} cls={classifier_type} ema={ema_decay} "
+        f"gray={random_grayscale_prob} er_val={random_erasing_value} "
         f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
         f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
         f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
@@ -459,6 +500,7 @@ def main(argv: list[str] | None = None) -> int:
         cosface_margin=cosface_margin,
         unfreeze_all=unfreeze_all,
     ).to(device)
+    ema = _ModelEMA(model, decay=ema_decay) if ema_decay > 0.0 else None
     layer3_unfrozen = bool(unfreeze_all)
     optimizer = _build_optimizer(model, backbone_lr, head_lr, weight_decay)
     scheduler = _build_scheduler(
@@ -596,6 +638,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 total_loss.backward()
                 optimizer.step()
+            if ema is not None:
+                ema.update(model)
 
             ce_sum += float(ce_loss.detach().item())
             tri_sum += float(tri_loss.detach().item())
@@ -629,12 +673,26 @@ def main(argv: list[str] | None = None) -> int:
         sel_metrics = _evaluate_selection(
             model, sel_queries, sel_gallery, device=device, block_size=block_size
         )
+        ema_metrics = None
+        if ema is not None and epoch >= 15:
+            ema_metrics = _evaluate_selection(
+                ema.ema_model, sel_queries, sel_gallery, device=device, block_size=block_size
+            )
         epoch_sec = time.perf_counter() - t0
         peak_vram_mb = (
             round(torch.cuda.max_memory_allocated(device) / (1024 * 1024), 2)
             if device.type == "cuda"
             else 0.0
         )
+
+        raw_map = float(sel_metrics["mAP"])
+        raw_r1 = float(sel_metrics["rank1"])
+        ema_map = float(ema_metrics["mAP"]) if ema_metrics is not None else -1.0
+        ema_r1 = float(ema_metrics["rank1"]) if ema_metrics is not None else -1.0
+        if ema_metrics is not None and ema_map > raw_map:
+            chosen_map, chosen_r1, chosen_src, chosen_model = ema_map, ema_r1, "ema", ema.ema_model
+        else:
+            chosen_map, chosen_r1, chosen_src, chosen_model = raw_map, raw_r1, "raw", model
 
         row: dict[str, Any] = {
             "epoch": epoch,
@@ -646,8 +704,11 @@ def main(argv: list[str] | None = None) -> int:
             "mean_hard_neg": round(hneg_sum / updates, 4),
             "backbone_lr": round(backbone_lr_now, 8),
             "head_lr": round(head_lr_now, 8),
-            "selection_rank1": round(float(sel_metrics["rank1"]), 5),
-            "selection_map": round(float(sel_metrics["mAP"]), 5),
+            "selection_rank1": round(chosen_r1, 5),
+            "selection_map": round(chosen_map, 5),
+            "raw_selection_map": round(raw_map, 5),
+            "ema_selection_map": round(ema_map, 5) if ema_metrics is not None else None,
+            "best_source": chosen_src,
             "epoch_seconds": round(epoch_sec, 2),
             "peak_vram_mb": peak_vram_mb,
             "updates": updates,
@@ -657,16 +718,17 @@ def main(argv: list[str] | None = None) -> int:
         history.append(row)
         hardest_log.extend(epoch_hardest)
 
+        ema_str = f" ema={ema_map:.4f}/{ema_r1:.4f}" if ema_metrics is not None else ""
         print(
             f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f} "
             f"hinge={row['active_hinge_fraction']:.2f} d+={row['mean_hard_pos']:.3f} "
-            f"d-={row['mean_hard_neg']:.3f} | sel R1={row['selection_rank1']:.4f} "
-            f"mAP={row['selection_map']:.4f} | {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB",
+            f"d-={row['mean_hard_neg']:.3f} | sel R1={raw_r1:.4f} mAP={raw_map:.4f}{ema_str} "
+            f"| {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB",
             flush=True,
         )
 
         # Strictly greater -> earlier epoch wins ties!
-        cur_map = float(sel_metrics["mAP"])
+        cur_map = chosen_map
         improved = cur_map > best_map
         if improved:
             best_map = cur_map
@@ -675,20 +737,25 @@ def main(argv: list[str] | None = None) -> int:
             torch.save(
                 {
                     "epoch": epoch,
+                    "best_source": chosen_src,
                     "splits_manifest_digest": split_digest,
                     "selection_map": cur_map,
-                    "selection_rank1": float(sel_metrics["rank1"]),
+                    "selection_rank1": chosen_r1,
                     "last_stride": last_stride,
                     "use_bnneck": use_bnneck,
                     "pooling": pooling,
                     "ibn_a": ibn_a,
                     "part_stripes": part_stripes,
-                    "backbone_state": model.backbone.state_dict(),
+                    "backbone_state": chosen_model.backbone.state_dict(),
                     "part_pool_state": (
-                        model.part_pool.state_dict() if model.part_pool is not None else None
+                        chosen_model.part_pool.state_dict()
+                        if chosen_model.part_pool is not None
+                        else None
                     ),
                     "bnneck_state": (
-                        model.bnneck.state_dict() if model.bnneck is not None else None
+                        chosen_model.bnneck.state_dict()
+                        if chosen_model.bnneck is not None
+                        else None
                     ),
                     "seed": seed,
                     "config": cfg,
@@ -751,6 +818,7 @@ def main(argv: list[str] | None = None) -> int:
             "part_stripes": part_stripes,
             "aux_loss_weight": aux_loss_weight,
             "classifier_type": classifier_type,
+            "ema_decay": ema_decay,
             "triplet_mode": triplet_mode,
             "torch_version": torch.__version__,
             "best_epoch": best_epoch,
@@ -779,6 +847,25 @@ def main(argv: list[str] | None = None) -> int:
                 f"for {patience} evaluations; best epoch={best_epoch}, mAP={best_map:.5f})."
             )
             break
+
+    # Zero-cost end-of-run flip-TTA diagnostic on best.pt
+    best_path = out_dir / "best.pt"
+    if best_path.is_file():
+        bckpt = torch.load(best_path, map_location="cpu", weights_only=False)
+        model.backbone.load_state_dict(bckpt["backbone_state"])
+        if model.part_pool is not None and bckpt.get("part_pool_state") is not None:
+            model.part_pool.load_state_dict(bckpt["part_pool_state"])
+        if model.bnneck is not None and bckpt.get("bnneck_state") is not None:
+            model.bnneck.load_state_dict(bckpt["bnneck_state"])
+        flip_m = _evaluate_selection(
+            model, sel_queries, sel_gallery, device=device, block_size=block_size, flip_tta=True
+        )
+        print(
+            f"=== FLIP_TTA_DIAG === best_src={bckpt.get('best_source', 'raw')} "
+            f"ep={bckpt.get('epoch')} single_mAP={bckpt.get('selection_map', 0)*100:.2f}% "
+            f"flip_mAP={flip_m['mAP']*100:.2f}% flip_R1={flip_m['rank1']*100:.2f}%",
+            flush=True,
+        )
 
     print(f"Done. Best checkpoint: {out_dir / 'best.pt'} (ep {best_epoch}, mAP={best_map:.5f})")
     return 0
