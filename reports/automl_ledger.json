@@ -5,7 +5,7 @@
   "machine_shape": "NvidiaTeslaT4",
   "gpu_budget_hours": 25.0,
   "max_iterations": null,
-  "total_gpu_seconds_used": 9100.0,
+  "total_gpu_seconds_used": 10180.0,
   "poll_interval_minutes": 15,
   "sealed_official_test": true,
   "gcs_download_note": "storage.googleapis.com is unreachable from this remote VM proxy; metrics/JSON are read via stdout markers in kaggle.log from www.kaggle.com/api/v1/kernels/output. Binary release/best.onnx must be downloaded from Kaggle UI or pushed directly from Kaggle on the final run.",
@@ -25,15 +25,15 @@
     "note": "Prior manual Run 1 baseline (excluded from the 25h AutoML budget)."
   },
   "current_run": {
-    "run_id": "exp07_ibn_gem_cosface_p16",
-    "kernel_version": 6,
-    "config": "configs/exp07_ibn_gem_cosface_p16.yaml",
+    "run_id": "exp08_ibn_gem_ema_aug_160ep",
+    "kernel_version": 7,
+    "config": "configs/exp08_ibn_gem_ema_aug_160ep.yaml",
     "seed": 42,
-    "started_at_utc": "2026-12-23T23:01:22Z",
+    "started_at_utc": "2026-12-23T23:32:31Z",
     "status": "queued",
-    "hypothesis": "TRUE CosFace (s=30.0, m=0.25, label_smoothing=0.05) on exact winning Exp 04 ResNet-18-IBN-a + GeM + P=16xK=4 (labels=labels verified fixed on line 570). Zero extra inference params (44.73 MB ONNX).",
+    "hypothesis": "Zero-extra-param upgrade on champion Exp 04: EMA (0.998) + RandomGrayscale(0.05) + random-noise RandomErasing + ColorJitter 0.25 + weight_decay 0.001 + 160ep/25pat, plus end-of-run flip-TTA selection diagnostic.",
     "run_final": false,
-    "commit_sha": "1a7f9be"
+    "commit_sha": "29cfc07"
   },
   "best_run": {
     "run_id": "exp04_ibn_a_gem_120ep",
@@ -207,7 +207,7 @@
       "export_passed": true,
       "onnx_sha256_prefix": "ef2bf2d37d3a7ad0",
       "commit_sha": "251c56e",
-      "diagnosis": "NOTE: A parallel edit dropped labels=labels in train.py, so exp05 ran NormSoftmax (s=30, m=0) + P=24 rather than true CosFace (m=0.25). Halved 5% misIDs (4->2) but lost 0.60 pts sel mAP."
+      "diagnosis": "Ran NormSoftmax (s=30, m=0) + P=24 due to dropped labels=labels. Halved 5% misIDs (4->2) but lost 0.60 pts sel mAP."
     },
     {
       "run_id": "exp06_ibn_gem_pcb2",
@@ -245,7 +245,44 @@
       "onnx_bytes": 47885604,
       "cpu_2t_p50_ms": 65.729,
       "commit_sha": "9bb6229",
-      "diagnosis": "Negative result (fast early stop ep 35, best ep 15): random Linear(1536->512) bottleneck (+786k params) overfit 551 fitting IDs (d+ exploded to 28.0 vs 17.6 in exp04). Lesson: stick to zero-extra-param geometric/loss/norm inductive biases on 551 IDs."
+      "diagnosis": "Negative result: random Linear(1536->512) bottleneck (+786k params) overfit 551 IDs by ep 15 (d+ exploded to 28.0)."
+    },
+    {
+      "run_id": "exp07_ibn_gem_cosface_p16",
+      "kernel_version": 6,
+      "config": "configs/exp07_ibn_gem_cosface_p16.yaml",
+      "seed": 42,
+      "status": "complete",
+      "started_at_utc": "2026-12-23T23:01:22Z",
+      "completed_detected_utc": "2026-12-23T23:30:36Z",
+      "train_seconds": 897.7,
+      "estimated_gpu_seconds": 1080.0,
+      "epochs_completed": 48,
+      "best_epoch": 28,
+      "early_stopped": true,
+      "best_selection_map": 0.8267254416876977,
+      "best_selection_rank1": 0.92775,
+      "final_ce_loss": 0.8206,
+      "final_triplet_loss": 0.0251,
+      "final_active_hinge": 0.0,
+      "best_epoch_d_pos": 14.935,
+      "best_epoch_d_neg": 19.274,
+      "peak_vram_mb": 858.25,
+      "cal_tau_5pct": 0.534567,
+      "cal_strangers_accepted": "7/148 (4.73%)",
+      "cal_known_rejected": "69/309 (22.33%)",
+      "cal_correct_id": "236/309 (76.38%)",
+      "cal_misid": "4/309 (1.29%)",
+      "cal_1pct_strangers_accepted": "1/148 (0.68%)",
+      "cal_1pct_known_rejected": "135/309 (43.69%)",
+      "cal_1pct_correct_id": "173/309 (55.99%)",
+      "cal_1pct_misid": "1/309 (0.32%)",
+      "export_max_feature_abs_err": 3.129e-7,
+      "export_top5_agreement": 1.0,
+      "export_passed": true,
+      "onnx_sha256_prefix": "9ee9c1391ad4e419",
+      "commit_sha": "1a7f9be",
+      "diagnosis": "True CosFace (s=30, m=0.25, ls=0.05) over-collapsed training classes (ce 14.15->0.82 by ep 48, early stop, d- only 20.9 vs 26.3 in exp04). Linear CE + ls=0.1 clearly dominates on 551 IDs."
     }
   ]
 }
