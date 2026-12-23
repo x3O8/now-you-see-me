@@ -24,15 +24,54 @@ class GeMPool2d(nn.Module):
         return x.clamp_min(self.eps).pow(p).mean(dim=(-2, -1), keepdim=True).pow(1.0 / p)
 
 
+class IBN2d(nn.Module):
+    """Instance-Batch Normalization (IBN-a) — splits channels into IN (style) + BN (content).
+
+    Uses static integer slicing for clean ONNX opset 17 export.
+    """
+
+    def __init__(self, old_bn: nn.BatchNorm2d | None = None, planes: int = 0, ratio: float = 0.5) -> None:
+        super().__init__()
+        if old_bn is not None:
+            planes = int(old_bn.num_features)
+        self.half = int(planes * ratio)
+        self.IN = nn.InstanceNorm2d(self.half, affine=True)
+        self.BN = nn.BatchNorm2d(planes - self.half)
+        if old_bn is not None:
+            with torch.no_grad():
+                self.IN.weight.copy_(old_bn.weight[: self.half])
+                self.IN.bias.copy_(old_bn.bias[: self.half])
+                self.BN.weight.copy_(old_bn.weight[self.half :])
+                self.BN.bias.copy_(old_bn.bias[self.half :])
+                self.BN.running_mean.copy_(old_bn.running_mean[self.half :])
+                self.BN.running_var.copy_(old_bn.running_var[self.half :])
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out1 = self.IN(x[:, : self.half, :, :])
+        out2 = self.BN(x[:, self.half :, :, :])
+        return torch.cat((out1, out2), dim=1)
+
+
+def _apply_ibn_a(backbone: nn.Module) -> None:
+    """Apply IBN-a to bn1 of every BasicBlock in layer1, layer2, and layer3 (keep layer4 pure BN)."""
+    for layer_name in ("layer1", "layer2", "layer3"):
+        layer = getattr(backbone, layer_name)
+        for block in layer:
+            if hasattr(block, "bn1") and isinstance(block.bn1, nn.BatchNorm2d):
+                block.bn1 = IBN2d(old_bn=block.bn1)
+
+
 def build_resnet18_backbone(
     pretrained: bool = True,
     last_stride: int = 2,
     pooling: str = "avg",
+    ibn_a: bool = False,
 ) -> nn.Module:
     """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features).
 
     Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
     with zero extra parameters. Setting pooling='gem' replaces avgpool with learnable GeM.
+    Setting ibn_a=True converts layer1-layer3 bn1 into Instance-Batch Norm (IBN-a).
     """
     if last_stride not in (1, 2):
         raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
@@ -40,6 +79,8 @@ def build_resnet18_backbone(
         raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
     weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
     backbone = resnet18(weights=weights)
+    if ibn_a:
+        _apply_ibn_a(backbone)
     if last_stride == 1:
         backbone.layer4[0].conv1.stride = (1, 1)
         if backbone.layer4[0].downsample is not None:
@@ -86,16 +127,19 @@ class ReIDTrainModel(nn.Module):
         unfreeze_all: bool = False,
         use_bnneck: bool = False,
         pooling: str = "avg",
+        ibn_a: bool = False,
     ) -> None:
         super().__init__()
         self.last_stride = int(last_stride)
         self.unfreeze_all = bool(unfreeze_all)
         self.use_bnneck = bool(use_bnneck)
         self.pooling = str(pooling)
+        self.ibn_a = bool(ibn_a)
         self.backbone = build_resnet18_backbone(
             pretrained=pretrained,
             last_stride=self.last_stride,
             pooling=self.pooling,
+            ibn_a=self.ibn_a,
         )
         if self.use_bnneck:
             self.bnneck: nn.BatchNorm1d | None = nn.BatchNorm1d(EMBEDDING_DIM)

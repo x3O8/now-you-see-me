@@ -165,6 +165,7 @@ def _run_overfit_sanity(
     last_stride: int = 2,
     use_bnneck: bool = False,
     pooling: str = "avg",
+    ibn_a: bool = False,
     unfreeze_all: bool = False,
     label_smoothing: float = 0.0,
     triplet_margin: float = 0.2,
@@ -193,6 +194,7 @@ def _run_overfit_sanity(
         last_stride=last_stride,
         use_bnneck=use_bnneck,
         pooling=pooling,
+        ibn_a=ibn_a,
         unfreeze_all=unfreeze_all,
     ).to(device)
     if not unfreeze_all:
@@ -328,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     last_stride = int(cfg.get("model", {}).get("last_stride", 2))
     use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
     pooling = str(cfg.get("model", {}).get("pooling", "avg"))
+    ibn_a = bool(cfg.get("model", {}).get("ibn_a", False))
     epochs = int(args.epochs if args.epochs is not None else cfg["optim"]["epochs"])
     warmup_epochs = int(cfg["optim"].get("warmup_epochs", 0))
     min_lr_ratio = float(cfg["optim"].get("min_lr_ratio", 0.0))
@@ -378,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             last_stride=last_stride,
             use_bnneck=use_bnneck,
             pooling=pooling,
+            ibn_a=ibn_a,
             unfreeze_all=unfreeze_all,
             label_smoothing=label_smoothing,
             triplet_margin=margin,
@@ -405,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
-        f"bnneck={use_bnneck} pooling={pooling} triplet_mode={triplet_mode} "
+        f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} triplet_mode={triplet_mode} "
         f"unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} workers={num_workers} "
         f"p={p} k={k} passes={passes_per_epoch} | "
         f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
@@ -418,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         last_stride=last_stride,
         use_bnneck=use_bnneck,
         pooling=pooling,
+        ibn_a=ibn_a,
         unfreeze_all=unfreeze_all,
     ).to(device)
     layer3_unfrozen = bool(unfreeze_all)
@@ -625,6 +630,7 @@ def main(argv: list[str] | None = None) -> int:
                     "last_stride": last_stride,
                     "use_bnneck": use_bnneck,
                     "pooling": pooling,
+                    "ibn_a": ibn_a,
                     "backbone_state": model.backbone.state_dict(),
                     "bnneck_state": (
                         model.bnneck.state_dict() if model.bnneck is not None else None
@@ -645,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
                 "last_stride": last_stride,
                 "use_bnneck": use_bnneck,
                 "pooling": pooling,
+                "ibn_a": ibn_a,
                 "backbone_state": model.backbone.state_dict(),
                 "bnneck_state": (
                     model.bnneck.state_dict() if model.bnneck is not None else None
@@ -677,6 +684,7 @@ def main(argv: list[str] | None = None) -> int:
             "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
             "use_amp": use_amp,
             "pooling": pooling,
+            "ibn_a": ibn_a,
             "triplet_mode": triplet_mode,
             "torch_version": torch.__version__,
             "best_epoch": best_epoch,

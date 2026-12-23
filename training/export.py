@@ -165,10 +165,12 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
         last_stride = int(ckpt.get("last_stride", 2))
         use_bnneck = bool(ckpt.get("use_bnneck", False))
         pooling = str(ckpt.get("pooling", "avg"))
+        ibn_a = bool(ckpt.get("ibn_a", False))
         backbone = build_resnet18_backbone(
             pretrained=False,
             last_stride=last_stride,
             pooling=pooling,
+            ibn_a=ibn_a,
         )
         backbone.load_state_dict(ckpt["backbone_state"])
         bnneck = None
@@ -180,13 +182,14 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
             bnneck.load_state_dict(bnneck_state)
         return EmbeddingWrapper(backbone, bnneck=bnneck), {
             "source": (
-                f"fine-tuned resnet18 BoT (pooling={pooling}, BNNeck + metric loss)"
+                f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} BoT (pooling={pooling}, BNNeck + metric loss)"
                 if use_bnneck
-                else f"fine-tuned resnet18 (pooling={pooling}, CE + batch-hard triplet)"
+                else f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} (pooling={pooling}, CE + batch-hard triplet)"
             ),
             "last_stride": last_stride,
             "use_bnneck": use_bnneck,
             "pooling": pooling,
+            "ibn_a": ibn_a,
             "checkpoint_epoch": int(ckpt.get("epoch", -1)),
             "selection_map": float(ckpt.get("selection_map", -1.0)),
             "selection_rank1": float(ckpt.get("selection_rank1", -1.0)),

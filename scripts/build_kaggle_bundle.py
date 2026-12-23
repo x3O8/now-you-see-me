@@ -248,10 +248,13 @@ def copy_lightweight_reports() -> Path:
         cal = json.loads(cal_path.read_text(encoding="utf-8"))
         best_cal = (cal.get("models") or {{}}).get("best") or {{}}
         summary["calibration_best"] = {{
-            "distance_limit": best_cal.get("distance_limit"),
+            "chosen_threshold": best_cal.get("chosen_threshold"),
             "budget_fallback_reject_all": best_cal.get("budget_fallback_reject_all"),
-            "operating_point": best_cal.get("operating_point"),
-            "budgets": best_cal.get("budgets"),
+            "budget_1pct": best_cal.get("budget_1pct"),
+            "budget_5pct": best_cal.get("budget_5pct"),
+            "budget_10pct": best_cal.get("budget_10pct"),
+            "sensitivity_k1": ((best_cal.get("sensitivity_fixed_tau") or {{}}).get("k1") or {{}}).get("outcomes"),
+            "sensitivity_k5": ((best_cal.get("sensitivity_fixed_tau") or {{}}).get("k5") or {{}}).get("outcomes"),
         }}
     parity_path = REPORTS_DIR / "export_parity.json"
     if parity_path.is_file():
