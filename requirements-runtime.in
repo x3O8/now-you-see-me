@@ -1,0 +1,9 @@
+# Runtime container dependencies (CPU-only, no PyTorch or GPU packages).
+# Pin exact versions via `pip freeze` after a clean Docker build.
+fastapi>=0.115.0,<1.0
+uvicorn>=0.32.0,<1.0
+python-multipart>=0.0.12,<1.0
+pillow>=10.4.0,<13.0
+numpy>=1.26.4,<3.0
+onnxruntime>=1.19.0,<2.0
+pydantic>=2.9.0,<3.0

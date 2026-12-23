@@ -1,0 +1,48 @@
+services:
+  model:
+    build:
+      context: .
+      dockerfile: service/Dockerfile
+    restart: unless-stopped
+    environment:
+      CV3_RELEASE_DIR: /app/release
+      CV3_FROZEN_MANIFEST: /app/release/frozen.json
+      CV3_DB_PATH: /data/cv3.db
+      CV3_ORT_THREADS: "2"
+      CV3_MAX_CONCURRENCY: "2"
+    volumes:
+      - cv3_data:/data
+    networks:
+      - internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); sys.exit(0 if r.status == 200 else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      model:
+        condition: service_healthy
+    networks:
+      - internal
+
+volumes:
+  cv3_data:
+
+networks:
+  internal:
+    driver: bridge

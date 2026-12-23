@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seen before? — Cross-Camera Retrieval &amp; Open-Set Check</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <h1>Seen before?</h1>
+        <p class="subtitle">Local CPU retrieval &amp; open-set rejection (CV-3)</p>
+      </div>
+      <div class="health-bar" role="status" aria-live="polite">
+        <span id="healthBadge" class="status-pill status-pending">STATUS: CHECKING</span>
+        <span class="meta-chip">Model: <strong id="metaModel">—</strong></span>
+        <span class="meta-chip">Limit &tau;: <strong id="metaTau">—</strong></span>
+        <span class="meta-chip">Targets: <strong id="metaTargets">—</strong> (<span id="metaImages">—</span> imgs)</span>
+        <button id="refreshHealthBtn" type="button" class="btn btn-quiet">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <section class="panel" aria-labelledby="enrolHeading">
+      <div class="panel-head">
+        <h2 id="enrolHeading">Enrol target</h2>
+        <span class="hint">1–5 distinct photos · JPEG, PNG, WebP</span>
+      </div>
+      <form id="enrolForm" novalidate>
+        <div class="field">
+          <label for="targetName">Display name <span id="nameCounter" class="counter">0 / 80</span></label>
+          <input
+            id="targetName"
+            name="name"
+            type="text"
+            maxlength="80"
+            autocomplete="off"
+            placeholder="e.g. Blue mug"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="enrolFiles">Exemplar photos <span id="enrolCounter" class="counter">0 / 5</span></label>
+          <input
+            id="enrolFiles"
+            name="images"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+          >
+          <p class="micro-help">Max 5 MiB per file, 27 MiB total, 16 MP decoded. No animations or duplicate views.</p>
+        </div>
+
+        <div id="enrolPreviews" class="preview-strip" aria-label="Selected enrolment previews"></div>
+
+        <div class="actions">
+          <button id="enrolSubmitBtn" type="submit" class="btn btn-primary">Enrol target</button>
+          <button id="enrolClearBtn" type="button" class="btn btn-quiet">Clear</button>
+        </div>
+      </form>
+      <div id="enrolFeedback" class="feedback hidden" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="identifyHeading">
+      <div class="panel-head">
+        <h2 id="identifyHeading">Identify photo</h2>
+        <span class="hint">Single probe · discarded after search</span>
+      </div>
+      <form id="identifyForm" novalidate>
+        <div class="field">
+          <label for="probeFile">Probe image <span id="probeCounter" class="counter">0 / 1</span></label>
+          <input
+            id="probeFile"
+            name="image"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+          >
+          <p class="micro-help">Probes are never saved or auto-enrolled when rejected.</p>
+        </div>
+
+        <div id="probePreviewWrap" class="probe-input-preview hidden">
+          <img id="probeInputImg" alt="Selected probe preview">
+          <span id="probeInputMeta" class="micro-help"></span>
+        </div>
+
+        <div class="actions">
+          <button id="identifySubmitBtn" type="submit" class="btn btn-primary">Identify</button>
+          <button id="identifyClearBtn" type="button" class="btn btn-quiet">Clear</button>
+        </div>
+      </form>
+      <div id="identifyFeedback" class="feedback hidden" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="resultsSection" class="panel panel-wide hidden" aria-labelledby="resultsHeading">
+      <div class="verdict-row">
+        <div>
+          <span id="verdictBadge" class="verdict-badge">NEW</span>
+          <h2 id="resultsHeading" class="verdict-title">Result</h2>
+          <p id="verdictDetail" class="verdict-detail"></p>
+        </div>
+        <dl class="metric-strip">
+          <div><dt>Similarity (1 &minus; d)</dt><dd id="resScore">—</dd></div>
+          <div><dt>Cosine distance</dt><dd id="resDistance">—</dd></div>
+          <div><dt>Limit &tau;</dt><dd id="resLimit">—</dd></div>
+          <div><dt>Request ID</dt><dd id="resReqId" class="mono">—</dd></div>
+        </dl>
+      </div>
+
+      <p class="micro-help score-note">
+        Similarity score ranges from &minus;1 to 1 (higher is closer). It is a distance transform, not a probability.
+        A candidate is accepted only when cosine distance d &le; &tau;.
+      </p>
+
+      <div class="compare-layout">
+        <div class="probe-card">
+          <div class="card-tag">PROBE</div>
+          <div class="img-frame">
+            <img id="resProbeImg" alt="Submitted probe image">
+          </div>
+          <div class="card-body">
+            <strong id="resProbeName">Submitted photo</strong>
+            <span class="micro-help">Not stored</span>
+          </div>
+        </div>
+
+        <div class="candidates-col">
+          <h3 id="candidatesHeading" class="candidates-heading">Closest alternatives</h3>
+          <div id="candidatesGrid" class="candidates-grid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>
+      <strong>Research scope &amp; limitation:</strong> This model is trained on pedestrian cross-camera views (Market-1501)
+      resized to 256&times;128 (H&times;W). It may perform poorly or distort wide everyday objects; a new domain such as vessels
+      requires separate in-domain data, aspect-preserving crops, and fresh calibration.
+    </p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

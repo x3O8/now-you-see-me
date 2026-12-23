@@ -1,0 +1,24 @@
+# Five Scaling Answers (Drafts Under 200 Words Each)
+
+> Replace every `[bracketed]` placeholder with actual measurements from `reports/benchmark.json`
+> and `reports/final_results.json` before submission. Projected figures are labeled explicitly.
+
+## 1. Ten million images
+
+Each 512-dimensional float32 vector takes 2,048 bytes. A thousand require 2.048 MB. Ten million require 20.48 GB (19.07 GiB) before photos, metadata or index overhead. My exact CPU search at `[N]` images took `[p95]` ms, with `[embedding]` ms for encoding. I would benchmark Faiss IVF-PQ with 4,096 lists, 32 eight-bit subcodes and eight-byte IDs. At 40 bytes per image that is 400 MB plus centroids, tables and overhead. I would probe 8, 16, 32 and 64 lists and rerank the top 100–500 candidates with original SSD vectors before grouping targets. Compression and skipped lists can lose true neighbours; reranking cannot recover omitted candidates. Against exact search I would measure recall@1/5, Rank-1 loss, both rejection errors and end-to-end p95 under realistic concurrency. I would choose the highest-recall setting below 200 ms and report a miss if none qualifies.
+
+## 2. A hundred times more candidates
+
+I measured `[a]` accepted strangers in `[U]` unknown searches at `[N]` targets, giving `p = a/U`. With 100 independent comparable gallery blocks at the same threshold, the chance of at least one false match becomes `1 − (1 − p)^100`. For illustration, 1% becomes about 63.4%. Shared probe quality, correlated views and duplicate targets violate independence. Zero observed errors also leave uncertainty. I would resample held-out galleries by identity at multiple sizes, graph per-search stranger acceptance against size, and recalibrate using representative enrolment counts and the actual search index. Tightening the distance limit usually raises known rejections. I would show that cost, wrong accepted IDs and uncertainty, then send ambiguous cases for review. If validation lacks enough distinct identities I would label larger estimates as projections.
+
+## 3. Replace incompatible embeddings without downtime
+
+I would retain permitted source images or reproducible crops, stable IDs, provenance, transformation versions and a replayable change log. At `[r]` measured images/s, backfill takes `10,000,000/(3,600 × r)` hours before I/O overhead. Keep the old service live. Snapshot the gallery, build a new index separately and dual-write enrolments, edits and deletions. Replay changes since the snapshot, reconcile IDs and counts and check lag. Shadow queries through both complete pipelines, recalibrate the new one on reserved data and compare errors and latency. Switch encoder, transforms, index and threshold together behind one version pointer. Keep the old stack synchronized for rollback during a bounded interval. The costs are temporary double storage and compute. If only old vectors remain and no valid conversion exists, affected targets need re-enrolment.
+
+## 4. Repainting and night views
+
+Appearance change can make a known vessel look new or produce a confident wrong match. On `[number]` held-out changed-view examples I observed `[outcome, or state that vessel data is unavailable]`. I would preserve trusted historical images and quarantine proposed updates. Require independent verification through authorized vessel records or a second reviewed observation before promoting a new view. A high model score alone cannot approve an update. Keep a bounded, diverse set of day, night and paint-condition views with provenance, reviewer, timestamp and reversible versions. Re-embed approved views, rerun validation by condition and track stranger acceptance because extra exemplars offer more chances to match. Retaining up to five 512-D vectors costs 10,240 bytes per target before photos. Human review adds delay but limits self-reinforcing errors.
+
+## 5. Three air-gapped sites
+
+Assign site IDs and global target UUIDs. Each month exchange encrypted, signed event bundles carrying origin, sequence number, event UUID, hashes, model version and deletion markers. Use established authenticated encryption with keys held at the sites and separate recipient protection. Verify signatures, destination, integrity and replay state before a transactional import. Relay unseen events from every origin, record acknowledgments and resend gaps on the next trip. Replaying the same drive must change nothing. Never overwrite conflicting edits by clock alone. Flag different names for possible duplicates, require independent human confirmation and preserve both aliases under a reversible canonical ID. Quarantine incompatible embeddings for local re-encoding from authorized images. At `[M]` changed images per month the raw vectors alone take `2,048 × M` bytes. Add measured media and manifest sizes. A lost drive exposes ciphertext. Revoke compromised keys separately. The trade-offs are delayed convergence, media handling and manual reconciliation.

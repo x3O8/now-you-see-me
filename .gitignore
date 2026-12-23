@@ -1,0 +1,43 @@
+# Private datasets, raw checkpoints, local SQLite databases & contact sheets
+private/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.zip
+*.tar
+*.tar.gz
+*.onnx.data
+# Allow release metadata & scripts, ignore large model weights unless explicitly opted in
+release/*.onnx
+!release/README.md
+!release/fetch_weights.py
+
+# Local caches, Python, testing & OS files
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.log
+thumbnails/
+data/
+# Keep directory markers
+!splits/.gitkeep
+!reports/.gitkeep
+# Never commit Market-1501 or derived contact sheets
+*market*1501*.jpg
+*contact_sheet*
+private_review*
