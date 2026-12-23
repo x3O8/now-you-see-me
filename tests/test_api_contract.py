@@ -201,3 +201,31 @@ def test_http_validation_errors(temp_service_app):
         ).status_code == 422
         # Missing probe -> 422
         assert client.post("/identify").status_code == 422
+
+
+def test_unexpected_files_cannot_bypass_probe_limit(temp_service_app):
+    app, _, _ = temp_service_app
+    with TestClient(app) as client:
+        photo = ("probe.jpg", make_image_bytes((10, 40, 20)), "image/jpeg")
+        response = client.post("/identify", files={"image": photo, "extra": photo})
+        assert response.status_code == 422
+        assert response.json()["request_id"] == response.headers["X-Request-ID"]
+
+
+def test_slot_wait_yields_to_finishing_requests(temp_service_app):
+    import asyncio
+
+    app, settings, _ = temp_service_app
+    state = app.state.cv3
+
+    async def simulate_contention():
+        for _ in range(settings.max_inference_concurrency):
+            assert await state.acquire_slot()
+        # A synchronous wait would time out before the event loop can release.
+        asyncio.get_running_loop().call_soon(state.semaphore.release)
+        assert await state.acquire_slot()
+        assert not await state.acquire_slot()
+        for _ in range(settings.max_inference_concurrency):
+            state.semaphore.release()
+
+    asyncio.run(simulate_contention())

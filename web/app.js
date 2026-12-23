@@ -183,7 +183,12 @@
   enrolFilesInput.addEventListener("change", function () {
     clearFeedback(enrolFeedback);
     const incoming = Array.from(enrolFilesInput.files || []);
-    selectedEnrolFiles = selectedEnrolFiles.concat(incoming).slice(0, MAX_ENROL_FILES);
+    if (selectedEnrolFiles.length + incoming.length > MAX_ENROL_FILES) {
+      enrolFilesInput.value = "";
+      showFeedback(enrolFeedback, "err", "Select up to 5 photos in total. No new photos added.", "", null);
+      return;
+    }
+    selectedEnrolFiles = selectedEnrolFiles.concat(incoming);
     enrolFilesInput.value = "";
     renderEnrolPreviews();
   });
@@ -285,6 +290,7 @@
 
   probeFileInput.addEventListener("change", function () {
     clearFeedback(identifyFeedback);
+    resultsSection.classList.add("hidden");
     lastIdentifyFile = probeFileInput.files && probeFileInput.files[0] ? probeFileInput.files[0] : null;
     updateProbePreview();
   });
@@ -391,6 +397,10 @@
     const fd = new FormData();
     fd.append("image", lastIdentifyFile, lastIdentifyFile.name);
 
+    // Keep the result paired with the uploaded photo until this request settles.
+    resultsSection.classList.add("hidden");
+    identifyClearBtn.disabled = true;
+    probeFileInput.disabled = true;
     identifySubmitBtn.disabled = true;
     identifySubmitBtn.textContent = "Searching…";
     try {
@@ -426,6 +436,8 @@
         submitIdentify
       );
     } finally {
+      identifyClearBtn.disabled = false;
+      probeFileInput.disabled = false;
       identifySubmitBtn.disabled = false;
       identifySubmitBtn.textContent = "Identify";
     }

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-import threading
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
@@ -73,8 +73,17 @@ class _AppState:
         self.encoder: EncoderProtocol | None = encoder
         self.store: TargetStore | None = None
         self.startup_error: str | None = None
-        self.semaphore = threading.BoundedSemaphore(settings.max_inference_concurrency)
+        self.semaphore = asyncio.BoundedSemaphore(settings.max_inference_concurrency)
         self._init_done = False
+
+    async def acquire_slot(self) -> bool:
+        # Waiting must yield so an earlier request can finish and release its slot.
+        try:
+            async with asyncio.timeout(self.settings.semaphore_wait_seconds):
+                await self.semaphore.acquire()
+        except TimeoutError:
+            return False
+        return True
 
     def initialize(self) -> None:
         if self._init_done:
@@ -248,7 +257,7 @@ def create_app(
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
 
         try:
-            form = await request.form()
+            form = await request.form(max_files=MAX_IMAGES_PER_TARGET, max_fields=1)
         except ValidationFailure:
             raise
         except Exception:
@@ -256,36 +265,40 @@ def create_app(
                 422, "invalid_multipart", None, "Invalid multipart form data."
             )
 
-        name_values = form.getlist("name")
-        if len(name_values) != 1 or not isinstance(name_values[0], str):
-            raise ValidationFailure(
-                422, "invalid_name", "name", "Provide exactly one target name."
-            )
-        clean_name, name_key = validate_and_normalize_name(name_values[0])
+        try:
+            if set(form) - {"name", "images"}:
+                raise ValidationFailure(422, "unexpected_field", None, "Unexpected form field.")
+            name_values = form.getlist("name")
+            if len(name_values) != 1 or not isinstance(name_values[0], str):
+                raise ValidationFailure(
+                    422, "invalid_name", "name", "Provide exactly one target name."
+                )
+            clean_name, name_key = validate_and_normalize_name(name_values[0])
 
-        image_items = form.getlist("images")
-        if len(image_items) < MIN_IMAGES_PER_TARGET or len(image_items) > MAX_IMAGES_PER_TARGET:
-            raise ValidationFailure(
-                422,
-                "invalid_image_count",
-                "images",
-                f"Provide between {MIN_IMAGES_PER_TARGET} and {MAX_IMAGES_PER_TARGET} image files.",
-            )
-
-        raw_files: list[bytes] = []
-        for idx, item in enumerate(image_items):
-            if not isinstance(item, UploadFile):
+            image_items = form.getlist("images")
+            if len(image_items) < MIN_IMAGES_PER_TARGET or len(image_items) > MAX_IMAGES_PER_TARGET:
                 raise ValidationFailure(
                     422,
-                    "invalid_image",
+                    "invalid_image_count",
                     "images",
-                    f"Entry {idx + 1} in 'images' must be a file upload.",
+                    f"Provide between {MIN_IMAGES_PER_TARGET} and {MAX_IMAGES_PER_TARGET} image files.",
                 )
-            data = await item.read()
-            raw_files.append(data)
 
-        acquired = state.semaphore.acquire(timeout=cfg.semaphore_wait_seconds)
-        if not acquired:
+            raw_files: list[bytes] = []
+            for idx, item in enumerate(image_items):
+                if not isinstance(item, UploadFile):
+                    raise ValidationFailure(
+                        422,
+                        "invalid_image",
+                        "images",
+                        f"Entry {idx + 1} in 'images' must be a file upload.",
+                    )
+                data = await item.read()
+                raw_files.append(data)
+        finally:
+            await form.close()
+
+        if not await state.acquire_slot():
             return _error_json(
                 503,
                 "server_busy",
@@ -347,7 +360,7 @@ def create_app(
         req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
 
         try:
-            form = await request.form()
+            form = await request.form(max_files=1, max_fields=1)
         except ValidationFailure:
             raise
         except Exception:
@@ -355,18 +368,22 @@ def create_app(
                 422, "invalid_multipart", None, "Invalid multipart form data."
             )
 
-        image_items = form.getlist("image")
-        if len(image_items) != 1 or not isinstance(image_items[0], UploadFile):
-            raise ValidationFailure(
-                422,
-                "invalid_image_count",
-                "image",
-                "Provide exactly one file in the 'image' field.",
-            )
-        raw_probe = await image_items[0].read()
+        try:
+            if set(form) - {"image"}:
+                raise ValidationFailure(422, "unexpected_field", None, "Unexpected form field.")
+            image_items = form.getlist("image")
+            if len(image_items) != 1 or not isinstance(image_items[0], UploadFile):
+                raise ValidationFailure(
+                    422,
+                    "invalid_image_count",
+                    "image",
+                    "Provide exactly one file in the 'image' field.",
+                )
+            raw_probe = await image_items[0].read()
+        finally:
+            await form.close()
 
-        acquired = state.semaphore.acquire(timeout=cfg.semaphore_wait_seconds)
-        if not acquired:
+        if not await state.acquire_slot():
             return _error_json(
                 503,
                 "server_busy",
