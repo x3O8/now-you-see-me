@@ -114,6 +114,31 @@ class EmbeddingWrapper(nn.Module):
         return features / norm
 
 
+class CosFaceLinear(nn.Module):
+    """Large-margin cosine classifier (Wang et al., CVPR 2018) computed in FP32."""
+
+    def __init__(self, in_features: int, num_classes: int, scale: float = 30.0, margin: float = 0.25) -> None:
+        super().__init__()
+        self.in_features = int(in_features)
+        self.num_classes = int(num_classes)
+        self.scale = float(scale)
+        self.margin = float(margin)
+        self.weight = nn.Parameter(torch.empty(self.num_classes, self.in_features))
+        nn.init.xavier_uniform_(self.weight)
+
+    def forward(self, x: torch.Tensor, labels: torch.Tensor | None = None) -> torch.Tensor:
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            x_f = x.float()
+            w_f = self.weight.float()
+            x_n = F.normalize(x_f, p=2, dim=1, eps=EPS)
+            w_n = F.normalize(w_f, p=2, dim=1, eps=EPS)
+            cosine = F.linear(x_n, w_n)
+            if labels is not None and self.margin > 0.0:
+                one_hot = F.one_hot(labels, num_classes=self.num_classes).to(dtype=cosine.dtype)
+                cosine = cosine - one_hot * self.margin
+            return cosine * self.scale
+
+
 class ReIDTrainModel(nn.Module):
     """Fine-tuning wrapper combining 512-D backbone, optional BNNeck, and classifier head."""
 
@@ -128,6 +153,9 @@ class ReIDTrainModel(nn.Module):
         use_bnneck: bool = False,
         pooling: str = "avg",
         ibn_a: bool = False,
+        classifier_type: str = "linear",
+        cosface_scale: float = 30.0,
+        cosface_margin: float = 0.25,
     ) -> None:
         super().__init__()
         self.last_stride = int(last_stride)
@@ -135,6 +163,9 @@ class ReIDTrainModel(nn.Module):
         self.use_bnneck = bool(use_bnneck)
         self.pooling = str(pooling)
         self.ibn_a = bool(ibn_a)
+        self.classifier_type = str(classifier_type)
+        if self.classifier_type not in ("linear", "cosface"):
+            raise ValueError(f"Unsupported classifier_type: {self.classifier_type!r}")
         self.backbone = build_resnet18_backbone(
             pretrained=pretrained,
             last_stride=self.last_stride,
@@ -146,9 +177,15 @@ class ReIDTrainModel(nn.Module):
             nn.init.constant_(self.bnneck.weight, 1.0)
             nn.init.constant_(self.bnneck.bias, 0.0)
             self.bnneck.bias.requires_grad_(False)
-            self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False)
         else:
             self.bnneck = None
+        if self.classifier_type == "cosface":
+            self.classifier: nn.Module = CosFaceLinear(
+                EMBEDDING_DIM, int(num_classes), scale=cosface_scale, margin=cosface_margin
+            )
+        elif self.use_bnneck:
+            self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False)
+        else:
             self.classifier = nn.Linear(EMBEDDING_DIM, int(num_classes))
         self.eps = float(eps)
         self._unfrozen_layer3 = self.unfreeze_all
@@ -198,6 +235,7 @@ class ReIDTrainModel(nn.Module):
         x: torch.Tensor,
         *,
         return_raw: bool = False,
+        labels: torch.Tensor | None = None,
     ):
         """Return (logits [B, C], normalized_metric_embeddings [B, 512][, raw_features]).
 
@@ -206,7 +244,10 @@ class ReIDTrainModel(nn.Module):
         """
         features = self.backbone(x)
         cls_features = self.bnneck(features) if self.bnneck is not None else features
-        logits = self.classifier(cls_features)
+        if self.classifier_type == "cosface":
+            logits = self.classifier(cls_features, labels=labels)
+        else:
+            logits = self.classifier(cls_features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         z = features / norm
         if return_raw:

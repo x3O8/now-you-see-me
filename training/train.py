@@ -166,6 +166,9 @@ def _run_overfit_sanity(
     use_bnneck: bool = False,
     pooling: str = "avg",
     ibn_a: bool = False,
+    classifier_type: str = "linear",
+    cosface_scale: float = 30.0,
+    cosface_margin: float = 0.25,
     unfreeze_all: bool = False,
     label_smoothing: float = 0.0,
     triplet_margin: float = 0.2,
@@ -195,6 +198,9 @@ def _run_overfit_sanity(
         use_bnneck=use_bnneck,
         pooling=pooling,
         ibn_a=ibn_a,
+        classifier_type=classifier_type,
+        cosface_scale=cosface_scale,
+        cosface_margin=cosface_margin,
         unfreeze_all=unfreeze_all,
     ).to(device)
     if not unfreeze_all:
@@ -205,7 +211,7 @@ def _run_overfit_sanity(
     model.train()
     for step in range(steps):
         optimizer.zero_grad(set_to_none=True)
-        logits, z, raw_feat = model(x, return_raw=True)
+        logits, z, raw_feat = model(x, return_raw=True, labels=y)
         tri_inp = z if triplet_mode.startswith("cosine") else raw_feat
         tri_loss, tri_stats, _ = batch_hard_triplet_loss(
             tri_inp, y, margin=triplet_margin, mode=triplet_mode
@@ -331,6 +337,9 @@ def main(argv: list[str] | None = None) -> int:
     use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
     pooling = str(cfg.get("model", {}).get("pooling", "avg"))
     ibn_a = bool(cfg.get("model", {}).get("ibn_a", False))
+    classifier_type = str(cfg.get("model", {}).get("classifier_type", "linear"))
+    cosface_scale = float(cfg.get("model", {}).get("cosface_scale", 30.0))
+    cosface_margin = float(cfg.get("model", {}).get("cosface_margin", 0.25))
     epochs = int(args.epochs if args.epochs is not None else cfg["optim"]["epochs"])
     warmup_epochs = int(cfg["optim"].get("warmup_epochs", 0))
     min_lr_ratio = float(cfg["optim"].get("min_lr_ratio", 0.0))
@@ -382,6 +391,9 @@ def main(argv: list[str] | None = None) -> int:
             use_bnneck=use_bnneck,
             pooling=pooling,
             ibn_a=ibn_a,
+            classifier_type=classifier_type,
+            cosface_scale=cosface_scale,
+            cosface_margin=cosface_margin,
             unfreeze_all=unfreeze_all,
             label_smoothing=label_smoothing,
             triplet_margin=margin,
@@ -409,9 +421,9 @@ def main(argv: list[str] | None = None) -> int:
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
-        f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} triplet_mode={triplet_mode} "
-        f"unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} workers={num_workers} "
-        f"p={p} k={k} passes={passes_per_epoch} | "
+        f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} cls={classifier_type} "
+        f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
+        f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
         f"fit_imgs={len(fit_records)} fit_pids={len(sorted_fit_pids)} "
         f"sel_q={len(sel_queries)} sel_g={len(sel_gallery)}"
     )
@@ -423,6 +435,9 @@ def main(argv: list[str] | None = None) -> int:
         use_bnneck=use_bnneck,
         pooling=pooling,
         ibn_a=ibn_a,
+        classifier_type=classifier_type,
+        cosface_scale=cosface_scale,
+        cosface_margin=cosface_margin,
         unfreeze_all=unfreeze_all,
     ).to(device)
     layer3_unfrozen = bool(unfreeze_all)
@@ -685,6 +700,7 @@ def main(argv: list[str] | None = None) -> int:
             "use_amp": use_amp,
             "pooling": pooling,
             "ibn_a": ibn_a,
+            "classifier_type": classifier_type,
             "triplet_mode": triplet_mode,
             "torch_version": torch.__version__,
             "best_epoch": best_epoch,
