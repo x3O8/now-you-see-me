@@ -6,14 +6,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 
 from training.dataset import (
     MarketRecord,
     PKBatchSampler,
     parse_market_filename,
 )
-from training.model import batch_hard_triplet_loss
 from training.split import create_splits
 
 
@@ -113,11 +111,15 @@ def test_pk_sampler_cross_camera_duplicates_and_undersupplied():
     # Leftover PID rotated to front on next epoch.
     leftovers_before = list(sampler._leftover_pids)
     assert len(leftovers_before) == 1
+    assert len(sampler) == 1
     next_batch = list(sampler)[0]
     assert leftovers_before[0] in {records[i].pid for i in next_batch}
 
 
 def test_batch_hard_triplet_exact_margin_example():
+    import torch
+    from training.model import batch_hard_triplet_loss
+
     # Build 2 IDs x 2 views where positive cosine distance == 0.45 and nearest negative == 0.50.
     # For unit vectors: dot = 1 - d.
     # Use 2D vectors where u0 = (1, 0), u1 rotated by acos(0.55) => d=0.45;
@@ -145,3 +147,14 @@ def test_batch_hard_triplet_exact_margin_example():
     loss_zero, stats_zero, _ = batch_hard_triplet_loss(z_clean, labels, margin=0.2)
     assert loss_zero.item() == pytest.approx(0.0, abs=1e-6)
     assert stats_zero["active_hinge_fraction"] == 0.0
+
+
+def test_export_refuses_unbound_or_stale_checkpoint(tmp_path):
+    import torch
+    from training.export import _load_wrapper
+
+    path = tmp_path / "best.pt"
+    for checkpoint in ({}, {"splits_manifest_digest": "stale"}):
+        torch.save(checkpoint, path)
+        with pytest.raises(ValueError, match="split digest mismatch"):
+            _load_wrapper("best", path, "current")

@@ -3,7 +3,7 @@
 Supports three sources (Guide 01 §4 + Kaggle workflow):
 1. Official Google Drive archive via gdown (default file ID 0B8-rUzbwVRk0c054eEozWG9COHM)
 2. Local ZIP file (--local-zip) e.g. manually downloaded or mounted from Google Drive
-3. Pre-mounted Kaggle dataset directory (--kaggle-dir or auto-detected under /kaggle/input)
+3. Pre-mounted Kaggle dataset directory (--kaggle-dir using an official archive)
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from training.dataset import inventory_directory, resolve_market_root
 
 OFFICIAL_MARKET_GDRIVE_ID = "0B8-rUzbwVRk0c054eEozWG9COHM"
 OFFICIAL_MARKET_GDRIVE_URL = (
-    f"https://drive.google.com/file/d/{OFFICIAL_MARKET_GDRIVE_ID}/view?usp=sharing"
+    f"https://drive.google.com/file/d/{OFFICIAL_MARKET_GDRIVE_ID}/view?resourcekey=0-8nyl7K9_x37HlQm34MmrYQ&usp=sharing"
 )
 OFFICIAL_PROJECT_PAGE = "https://zheng-lab-anu.github.io/Project/project_reid.html"
 
@@ -52,7 +52,7 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
         raise RuntimeError(
             "Downloaded file appears to be an HTML quota/warning page rather than a ZIP. "
             "Wait and retry, download manually in browser and pass --local-zip, "
-            "or attach Kaggle dataset pengcw1/market-1501."
+            "or mount the official archive privately."
         )
     if not zipfile.is_zipfile(zip_path):
         raise RuntimeError(f"Archive is corrupt or not a valid ZIP: {zip_path}")
@@ -81,11 +81,13 @@ def _download_gdrive(file_id: str, out_zip: Path) -> None:
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     url = f"https://drive.google.com/uc?id={file_id}"
-    result = gdown.download(url=url, output=str(out_zip), quiet=False, fuzzy=True)
+    if file_id == OFFICIAL_MARKET_GDRIVE_ID:
+        url += "&resourcekey=0-8nyl7K9_x37HlQm34MmrYQ"
+    result = gdown.download(url=url, output=str(out_zip), quiet=False)
     if result is None or not out_zip.exists() or out_zip.stat().st_size == 0:
         raise RuntimeError(
             f"gdown failed to fetch Google Drive file ID {file_id}. "
-            "Download manually and pass --local-zip, or attach Kaggle dataset pengcw1/market-1501."
+            "Download manually and pass --local-zip, or mount the official archive privately."
         )
 
 

@@ -121,37 +121,36 @@ def bench_http(
     payload = _make_sample_jpeg(11)
     url = f"{base_url.rstrip('/')}/identify"
 
-    def _one_call(_: int) -> tuple[int, float]:
-        t0 = time.perf_counter()
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(url, files={"image": ("probe.jpg", payload, "image/jpeg")})
-        return resp.status_code, (time.perf_counter() - t0) * 1000.0
-
-    # Warmup sequentially.
-    with httpx.Client(timeout=30.0) as client:
-        for _ in range(warmup):
-            client.post(url, files={"image": ("probe.jpg", payload, "image/jpeg")})
-
     out: list[dict[str, Any]] = []
-    for conc in concurrency_levels:
-        latencies: list[float] = []
-        statuses: dict[int, int] = {}
-        t0_all = time.perf_counter()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=conc) as pool:
-            for code, ms in pool.map(_one_call, range(requests_count)):
-                statuses[code] = statuses.get(code, 0) + 1
-                latencies.append(ms)
-        wall_s = time.perf_counter() - t0_all
-        out.append(
-            {
+    # Reuse the same connection pool for warmup and measured requests.
+    with httpx.Client(timeout=30.0) as client:
+        def _one_call(_: int) -> tuple[int, float]:
+            t0 = time.perf_counter()
+            resp = client.post(url, files={"image": ("probe.jpg", payload, "image/jpeg")})
+            return resp.status_code, (time.perf_counter() - t0) * 1000.0
+
+        for conc in concurrency_levels:
+            latencies: list[float] = []
+            statuses: dict[int, int] = {}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=conc) as pool:
+                for code, _ in pool.map(_one_call, range(warmup)):
+                    if code != 200:
+                        raise RuntimeError(f"Identify warmup failed with HTTP {code}")
+                t0_all = time.perf_counter()
+                for code, ms in pool.map(_one_call, range(requests_count)):
+                    statuses[code] = statuses.get(code, 0) + 1
+                    if code == 200:
+                        latencies.append(ms)
+                wall_s = time.perf_counter() - t0_all
+            out.append({
                 "concurrency": conc,
                 "requests": requests_count,
+                "successful_requests": len(latencies),
                 "status_counts": statuses,
-                "http_p50_ms": _pct(latencies, 50),
-                "http_p95_ms": _pct(latencies, 95),
-                "req_per_sec": round(requests_count / max(1e-9, wall_s), 2),
-            }
-        )
+                "http_p50_ms": _pct(latencies, 50) if latencies else None,
+                "http_p95_ms": _pct(latencies, 95) if latencies else None,
+                "req_per_sec": round(len(latencies) / max(1e-9, wall_s), 2),
+            })
     return out
 
 

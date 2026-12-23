@@ -252,8 +252,8 @@ class PKBatchSampler:
         return selected, unique_cams
 
     def __len__(self) -> int:
-        total = len(self.eligible_pid_to_indices) + len(self._leftover_pids)
-        return total // self.p
+        # Leftovers are reordered, never added to the eligible identity set.
+        return len(self.eligible_pid_to_indices) // self.p
 
     def __iter__(self) -> Iterator[list[int]]:
         pids = sorted(self.eligible_pid_to_indices.keys())
@@ -319,7 +319,7 @@ def build_train_transform(
     from core.preprocess import IMAGENET_MEAN, IMAGENET_STD, IMAGE_HEIGHT, IMAGE_WIDTH
 
     ops = [
-        T.Lambda(lambda img: ImageOps.exif_transpose(img).convert("RGB")),
+        # MarketTrainDataset already handles EXIF and RGB before transformation.
         T.Resize(
             (IMAGE_HEIGHT, IMAGE_WIDTH),
             interpolation=T.InterpolationMode.BILINEAR,

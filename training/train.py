@@ -38,7 +38,7 @@ from training.dataset import (
     resolve_market_root,
 )
 from training.model import ReIDTrainModel, batch_hard_triplet_loss
-from training.split import load_pid_list
+from training.split import load_pid_list, verify_splits
 
 
 def seed_everything(seed: int) -> None:
@@ -302,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     all_train_recs, _, _, _ = inventory_directory(
         data_root / "bounding_box_train", compute_sha256=True
     )
+    split_digest = verify_splits(splits_dir)["manifest_digest"]
     fit_pids = set(load_pid_list(splits_dir / "fit.txt"))
     sel_pids = set(load_pid_list(splits_dir / "selection.txt"))
     assert fit_pids.isdisjoint(sel_pids), "fit and selection PIDs overlap!"
@@ -344,8 +345,17 @@ def main(argv: list[str] | None = None) -> int:
     history: list[dict[str, Any]] = []
     hardest_log: list[dict[str, Any]] = []
 
+    # Save effective overrides so a resumed job cannot silently change its sampler or schedule.
+    cfg["sampler"].update(p=p, k=k)
+    cfg["optim"]["epochs"] = epochs
+    cfg["seed"] = seed
     if args.resume:
-        ckpt = torch.load(args.resume, map_location=device, weights_only=False)
+        # CPU and CUDA generators both store RNG snapshots as CPU byte tensors.
+        ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
+        if ckpt.get("splits_manifest_digest") != split_digest:
+            raise ValueError("Checkpoint split digest mismatch. Start a fresh run.")
+        if ckpt.get("config") != cfg:
+            raise ValueError("Training configuration changed. Start a fresh run.")
         if ckpt["class_map"] != pid_to_label:
             raise ValueError("Checkpoint class_map does not match current fit split!")
         layer3_unfrozen = bool(ckpt["layer3_unfrozen"])
@@ -369,6 +379,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Resumed from epoch {ckpt['epoch']} (best_map={best_map:.5f} @ ep {best_epoch})")
 
     for epoch in range(start_epoch, epochs + 1):
+        # Include completed epochs from a resumed run. Leave the best checkpoint intact.
+        elapsed = sum(row["epoch_seconds"] for row in history)
+        if history and elapsed + history[-1]["epoch_seconds"] > max_epoch_budget_hours * 3600:
+            print(f"Stopping before epoch {epoch} to respect the estimated training budget.")
+            break
         if not layer3_unfrozen and epoch > unfreeze_after:
             print(f"Epoch {epoch}: unfreezing layer3 and rebuilding optimizer.")
             model.set_trainable_stage(unfreeze_layer3=True)
@@ -413,12 +428,12 @@ def main(argv: list[str] | None = None) -> int:
                 device_type=device.type, enabled=use_amp
             ):
                 logits, z = model(images)
-                # Compute metric loss in float32 for numerical stability.
-                tri_loss, tri_stats, hardest = batch_hard_triplet_loss(
-                    z.float(), labels, margin=margin
-                )
                 ce_loss = F.cross_entropy(logits, labels)
-                total_loss = ce_loss + tri_loss
+            # Matmul is autocast even for float inputs. Mine pairs outside AMP.
+            tri_loss, tri_stats, hardest = batch_hard_triplet_loss(
+                z.float(), labels, margin=margin
+            )
+            total_loss = ce_loss + tri_loss
 
             if not torch.isfinite(total_loss):
                 raise RuntimeError(f"Nonfinite loss at epoch {epoch}, update {updates}.")
@@ -508,6 +523,7 @@ def main(argv: list[str] | None = None) -> int:
             torch.save(
                 {
                     "epoch": epoch,
+                    "splits_manifest_digest": split_digest,
                     "selection_map": cur_map,
                     "selection_rank1": float(sel_metrics["rank1"]),
                     "backbone_state": model.backbone.state_dict(),
@@ -525,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "epoch": epoch,
                 "backbone_state": model.backbone.state_dict(),
+                "splits_manifest_digest": split_digest,
                 "classifier_state": model.classifier.state_dict(),
                 "optimizer_state": optimizer.state_dict(),
                 "scheduler_state": scheduler.state_dict(),
@@ -547,6 +564,7 @@ def main(argv: list[str] | None = None) -> int:
         # Persist logs after every epoch so nothing is lost on disconnect.
         summary = {
             "seed": seed,
+            "splits_manifest_digest": split_digest,
             "device": str(device),
             "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
             "use_amp": use_amp,

@@ -31,7 +31,7 @@ from core.preprocess import (
 from core.similarity import cosine_distance_matrix
 from training.dataset import inventory_directory, resolve_market_root
 from training.model import EmbeddingWrapper, build_resnet18_backbone
-from training.split import load_pid_list
+from training.split import load_pid_list, verify_splits
 
 
 def sha256_file(path: Path) -> str:
@@ -146,7 +146,7 @@ def verify_onnx_parity(
     }
 
 
-def _load_wrapper(model_name: str, best_ckpt: Path | None) -> tuple[EmbeddingWrapper, dict[str, Any]]:
+def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) -> tuple[EmbeddingWrapper, dict[str, Any]]:
     if model_name == "baseline":
         backbone = build_resnet18_backbone(pretrained=True)
         return EmbeddingWrapper(backbone), {
@@ -160,6 +160,8 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None) -> tuple[EmbeddingWra
                 f"Best checkpoint not found: {best_ckpt}. Run training.train first."
             )
         ckpt = torch.load(best_ckpt, map_location="cpu", weights_only=False)
+        if ckpt.get("splits_manifest_digest") != split_digest:
+            raise ValueError("Best checkpoint split digest mismatch. Re-train before export.")
         backbone = build_resnet18_backbone(pretrained=False)
         backbone.load_state_dict(ckpt["backbone_state"])
         return EmbeddingWrapper(backbone), {
@@ -187,12 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data_root = resolve_market_root(args.root)
+    split_digest = verify_splits(Path(args.splits))["manifest_digest"]
     sel_pids = set(load_pid_list(Path(args.splits) / "selection.txt"))
     all_train, _, _, _ = inventory_directory(
         data_root / "bounding_box_train", compute_sha256=False
     )
     sel_recs = [r for r in all_train if r.pid in sel_pids][: args.parity_count]
-    if len(sel_recs) < min(2, args.parity_count):
+    if args.parity_count < 2 or len(sel_recs) != args.parity_count:
         raise RuntimeError("Not enough selection images for export parity check.")
     batch_np = preprocess_batch([r.path for r in sel_recs])
 
@@ -207,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for name in args.models:
         print(f"Exporting '{name}' to ONNX FP32...")
-        wrapper, meta = _load_wrapper(name, Path(args.best_ckpt))
+        wrapper, meta = _load_wrapper(name, Path(args.best_ckpt), split_digest)
         onnx_path = out_dir / f"{name}.onnx"
         export_model_to_onnx(wrapper, onnx_path, opset=args.opset)
         parity = verify_onnx_parity(wrapper, onnx_path, batch_np, tol=args.tol)
@@ -237,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = {
         "schema_version": "cv3-model-manifest-v1",
+        "splits_manifest_digest": split_digest,
         "preprocess_spec": PREPROCESS_SPEC,
         "preprocess_hash": p_hash,
         "aggregation": "min_distance_per_target",

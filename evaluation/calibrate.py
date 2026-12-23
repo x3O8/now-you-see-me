@@ -32,7 +32,7 @@ from evaluation.openset import (
     score_episode,
 )
 from training.dataset import inventory_directory, resolve_market_root
-from training.split import load_pid_list
+from training.split import load_pid_list, verify_splits
 
 REJECT_ALL_SENTINEL = -1e-6
 
@@ -46,6 +46,13 @@ def select_threshold(
     Returns:
         (chosen_point, full_curve, budget_fallback_used)
     """
+    if not 0 <= budget <= 1:
+        raise ValueError("Calibration budget must be between zero and one.")
+    if {s.is_stranger for s in scored} != {False, True}:
+        raise ValueError("Calibration requires both known and stranger probes.")
+    if any(s.nearest_target_id is None or s.nearest_distance is None
+           or not 0 <= s.nearest_distance <= 2 for s in scored):
+        raise ValueError("Each calibration probe needs a valid nearest target and cosine distance.")
     unique_dists = sorted(
         {float(item.nearest_distance) for item in scored if item.nearest_distance is not None}
     )
@@ -150,7 +157,9 @@ def main(argv: list[str] | None = None) -> int:
 
     model_manifest_path = release_dir / "model_manifest.json"
     model_manifest = json.loads(model_manifest_path.read_text(encoding="utf-8"))
-    split_manifest = json.loads((splits_dir / "manifest.json").read_text(encoding="utf-8"))
+    split_manifest = verify_splits(splits_dir, expected_digest=model_manifest["splits_manifest_digest"])
+    if model_manifest["preprocess_hash"] != preprocess_hash():
+        raise RuntimeError("Exported preprocessing spec differs from calibration.")
 
     # Load ONLY calibration IDs from bounding_box_train.
     data_root = resolve_market_root(args.root)
@@ -159,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         data_root / "bounding_box_train", compute_sha256=False
     )
     cal_records = [r for r in all_train if r.pid in cal_pids]
+
+    if {r.pid for r in cal_records} != cal_pids:
+        raise RuntimeError("Calibration identities missing from training data.")
 
     # Build deterministic episodes for k=1, 3 (primary), 5 views.
     ep_k1 = build_calibration_episode(cal_records, views_per_target=1, seed=args.seed)

@@ -31,8 +31,40 @@ CALIBRATION_COUNT = 120
 
 def _write_id_list(path: Path, pids: list[int]) -> str:
     content = "".join(f"{pid}\n" for pid in pids)
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode("utf-8"))
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _manifest_digest(file_hashes: dict[str, str]) -> str:
+    canonical = json.dumps(file_hashes, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_splits(splits_dir: str | Path, *, expected_digest: str | None = None) -> dict:
+    """Check the actual CV-3 lists, their audit and the digest bound to a prior stage."""
+    root = Path(splits_dir)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if expected_digest is not None and manifest["manifest_digest"] != expected_digest:
+        raise RuntimeError("Splits manifest digest mismatch with the frozen release.")
+    counts = {"fit": FIT_COUNT, "selection": SELECTION_COUNT,
+              "calibration": CALIBRATION_COUNT, "validation": SELECTION_COUNT + CALIBRATION_COUNT}
+    hashes = {}
+    groups = {}
+    for name, size in counts.items():
+        path = root / f"{name}.txt"
+        hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        ids = load_pid_list(path)
+        if len(ids) != size or len(set(ids)) != size or min(ids) <= 0:
+            raise RuntimeError(f"Expected {size} distinct positive IDs in {path.name}.")
+        groups[name] = set(ids)
+    if hashes != manifest["file_sha256"] or _manifest_digest(hashes) != manifest["manifest_digest"]:
+        raise RuntimeError("Splits manifest digest mismatch with PID files.")
+    if (groups["validation"] != groups["selection"] | groups["calibration"]
+            or groups["fit"] & groups["validation"]):
+        raise RuntimeError("Overlapping partitions or invalid validation union.")
+    if manifest["cross_partition_duplicate_hashes_count"]:
+        raise RuntimeError("Duplicate image content across partitions. Inspect the split audit.")
+    return manifest
 
 
 def create_splits(
@@ -135,8 +167,7 @@ def create_splits(
         "validation.txt": _write_id_list(out / "validation.txt", validation_pids),
     }
 
-    canonical_payload = json.dumps(file_hashes, sort_keys=True, separators=(",", ":"))
-    manifest_digest = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    manifest_digest = _manifest_digest(file_hashes)
 
     manifest: dict[str, object] = {
         "seed": seed,
@@ -215,11 +246,7 @@ def main(argv: list[str] | None = None) -> int:
             indent=2,
         )
     )
-    if manifest["cross_partition_duplicate_hashes_count"]:
-        print(
-            "WARNING: Duplicate image content detected across partitions! "
-            "Investigate before freezing splits."
-        )
+    verify_splits(args.out)
     return 0
 
 

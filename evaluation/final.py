@@ -27,6 +27,7 @@ from evaluation.openset import (
     score_episode,
 )
 from training.dataset import inventory_directory, resolve_market_root
+from training.split import EXPECTED_TRAIN_POSITIVE_PIDS, verify_splits
 
 EXPECTED_OFFICIAL_QUERIES = 3368
 EXPECTED_OFFICIAL_TEST_PIDS = 750
@@ -57,11 +58,9 @@ def verify_frozen_manifest(
             f"current={current_prep_hash}."
         )
 
-    split_manifest = json.loads((splits_dir / "manifest.json").read_text(encoding="utf-8"))
-    if frozen["splits_manifest_digest"] != split_manifest["manifest_digest"]:
-        raise RuntimeError(
-            "Splits manifest digest mismatch between release/frozen.json and splits/manifest.json!"
-        )
+    split_manifest = verify_splits(splits_dir, expected_digest=frozen["splits_manifest_digest"])
+    if frozen["splits_calibration_sha256"] != split_manifest["file_sha256"]["calibration.txt"]:
+        raise RuntimeError("Frozen calibration list mismatch.")
 
     release_dir = manifest_path.parent
     for name, entry in frozen["models"].items():
@@ -113,6 +112,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if overlap:
         raise RuntimeError(f"LEAKAGE DETECTED: {len(overlap)} PIDs overlap train and test!")
+    if len(train_pids) != EXPECTED_TRAIN_POSITIVE_PIDS:
+        raise RuntimeError("Unexpected number of positive training identities.")
+    if query_pos_pids != test_pos_pids or any(r.pid <= 0 for r in query_recs):
+        raise RuntimeError("Official queries must cover exactly the positive test identities.")
     if len(query_recs) != EXPECTED_OFFICIAL_QUERIES:
         raise RuntimeError(
             f"Expected {EXPECTED_OFFICIAL_QUERIES} official query images, "

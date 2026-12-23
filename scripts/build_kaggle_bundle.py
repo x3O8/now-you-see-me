@@ -55,9 +55,8 @@ Run directly in a Kaggle Notebook (GPU T4/P100, Internet ON) or Kaggle Script.
 
 Dataset resolution order (zero manual code editing required):
   1. MARKET_DATA_DIR env var (explicit directory path)
-  2. Auto-detected Market-1501 folder under /kaggle/input/ (e.g. attach pengcw1/market-1501)
-  3. LOCAL_ZIP_PATH env var (local or mounted ZIP archive)
-  4. Direct Google Drive download via gdown using GDRIVE_FILE_ID
+  2. LOCAL_ZIP_PATH for the official archive
+  3. Direct Google Drive download via gdown
      (defaults to official Market-1501-v15.09.15.zip: 0B8-rUzbwVRk0c054eEozWG9COHM)
 
 Outputs written to /kaggle/working/:
@@ -130,17 +129,6 @@ def materialize_repo() -> None:
     print(f"Materialized {{len(REPO_SOURCES)}} exact repo files into {{REPO_DIR}}")
 
 
-def find_kaggle_market_dir(search_root: Path = Path("/kaggle/input")) -> Path | None:
-    required = {{"bounding_box_train", "query", "bounding_box_test"}}
-    if not search_root.is_dir():
-        return None
-    for candidate in sorted(search_root.rglob("bounding_box_train")):
-        parent = candidate.parent
-        if parent.is_dir() and required.issubset({{p.name for p in parent.iterdir() if p.is_dir()}}):
-            return parent
-    return None
-
-
 def resolve_or_fetch_market() -> Path:
     env_dir = os.getenv("MARKET_DATA_DIR")
     if env_dir:
@@ -151,16 +139,6 @@ def resolve_or_fetch_market() -> Path:
             "--provenance-out", str(REPORTS_DIR / "data_provenance.json"),
         ])
         return Path(env_dir)
-
-    detected = find_kaggle_market_dir()
-    if detected is not None:
-        print(f"Auto-detected Kaggle Market-1501 dataset at: {{detected}}")
-        sh([
-            sys.executable, "-m", "training.fetch",
-            "--kaggle-dir", str(detected),
-            "--provenance-out", str(REPORTS_DIR / "data_provenance.json"),
-        ])
-        return detected
 
     target = PRIVATE_DIR / "market"
     local_zip = os.getenv("LOCAL_ZIP_PATH")
@@ -176,7 +154,7 @@ def resolve_or_fetch_market() -> Path:
 
     gdrive_id = os.getenv("GDRIVE_FILE_ID", OFFICIAL_GDRIVE_ID)
     print(
-        f"No attached dataset found in /kaggle/input; downloading via gdown "
+        f"Downloading via gdown "
         f"(Google Drive ID: {{gdrive_id}})..."
     )
     sh([
@@ -197,7 +175,7 @@ def package_outputs() -> tuple[Path, Path]:
             if not folder.exists():
                 continue
             for path in sorted(folder.rglob("*")):
-                if path.is_file():
+                if path.is_file() and not path.is_symlink() and (path.suffix in (".json", ".txt", ".md", ".csv", ".onnx") or path.name in ("training_curve.png", "calibration_curves.png")):
                     zf.write(path, arcname=f"{{folder_name}}/{{path.relative_to(folder).as_posix()}}")
 
     priv_zip = WORK_DIR / "cv3_private_review_LOCAL_ONLY.zip"
@@ -206,7 +184,7 @@ def package_outputs() -> tuple[Path, Path]:
     if REVIEW_DIR.exists():
         with zipfile.ZipFile(priv_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for path in sorted(REVIEW_DIR.rglob("*")):
-                if path.is_file():
+                if path.is_file() and not path.is_symlink():
                     zf.write(path, arcname=path.relative_to(REVIEW_DIR).as_posix())
     return safe_zip, priv_zip
 
@@ -384,10 +362,7 @@ def _build_notebook(sources: dict[str, str]) -> dict:
             ### Before you click **Run All**:
             1. **Accelerator:** Settings → Accelerator → **GPU T4 x2** (or **GPU P100**).
             2. **Internet:** Settings → Internet → **ON** (needed for ImageNet ResNet-18 weights and `onnx`/`onnxruntime` install).
-            3. **Dataset (pick ONE option):**
-               - **Recommended:** Click **+ Add Input** → search **`pengcw1/market-1501`** and attach it (auto-detected under `/kaggle/input`).
-               - **Automatic online download:** Do nothing — Cell 3 automatically downloads the official `Market-1501-v15.09.15.zip` via `gdown` (`0B8-rUzbwVRk0c054eEozWG9COHM`).
-               - **Your own Google Drive / uploaded ZIP:** Set `GDRIVE_FILE_ID` or `LOCAL_ZIP_PATH` in Cell 3.
+            3. Leave dataset settings unchanged for the official Google Drive download. For quota issues, mount a private copy of the official archive and set LOCAL_ZIP_PATH.
         """),
         _code_cell("""
             import importlib.util, subprocess, sys, torch
@@ -428,20 +403,10 @@ def _build_notebook(sources: dict[str, str]) -> dict:
             import os, subprocess, sys
             from pathlib import Path
 
-            # Optional overrides (leave None for auto-detect -> official Google Drive gdown):
+            # Optional overrides (leave None for official Google Drive gdown):
             MARKET_DATA_DIR = None     # e.g. "/kaggle/input/market-1501/Market-1501-v15.09.15"
             LOCAL_ZIP_PATH = None      # e.g. "/kaggle/input/my-market-zip/Market-1501-v15.09.15.zip"
             GDRIVE_FILE_ID = "0B8-rUzbwVRk0c054eEozWG9COHM"  # official Market-1501 Drive ID
-
-            def find_market(root=Path("/kaggle/input")):
-                req = {"bounding_box_train", "query", "bounding_box_test"}
-                if not root.is_dir():
-                    return None
-                for c in sorted(root.rglob("bounding_box_train")):
-                    p = c.parent
-                    if p.is_dir() and req.issubset({x.name for x in p.iterdir() if x.is_dir()}):
-                        return p
-                return None
 
             def run(cmd):
                 print("\\n$ " + " ".join(cmd), flush=True)
@@ -451,12 +416,7 @@ def _build_notebook(sources: dict[str, str]) -> dict:
                 MARKET_DIR = Path(MARKET_DATA_DIR)
                 run([sys.executable, "-m", "training.fetch", "--kaggle-dir", str(MARKET_DIR), "--provenance-out", str(REPORTS_DIR / "data_provenance.json")])
             else:
-                detected = find_market()
-                if detected is not None:
-                    MARKET_DIR = detected
-                    print("Auto-detected Kaggle dataset:", MARKET_DIR)
-                    run([sys.executable, "-m", "training.fetch", "--kaggle-dir", str(MARKET_DIR), "--provenance-out", str(REPORTS_DIR / "data_provenance.json")])
-                elif LOCAL_ZIP_PATH:
+                if LOCAL_ZIP_PATH:
                     MARKET_DIR = PRIVATE_DIR / "market"
                     run([sys.executable, "-m", "training.fetch", "--root", str(MARKET_DIR), "--local-zip", LOCAL_ZIP_PATH, "--provenance-out", str(REPORTS_DIR / "data_provenance.json")])
                 else:
@@ -518,7 +478,7 @@ def _build_notebook(sources: dict[str, str]) -> dict:
             with zipfile.ZipFile(safe_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for name, folder in [("release", RELEASE_DIR), ("splits", SPLITS_DIR), ("reports", REPORTS_DIR)]:
                     for p in sorted(folder.rglob("*")):
-                        if p.is_file():
+                        if p.is_file() and not p.is_symlink() and (p.suffix in (".json", ".txt", ".md", ".csv", ".onnx") or p.name in ("training_curve.png", "calibration_curves.png")):
                             zf.write(p, arcname=f"{name}/{p.relative_to(folder).as_posix()}")
 
             priv_zip = WORK_DIR / "cv3_private_review_LOCAL_ONLY.zip"
@@ -526,7 +486,7 @@ def _build_notebook(sources: dict[str, str]) -> dict:
                 priv_zip.unlink()
             with zipfile.ZipFile(priv_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(REVIEW_DIR.rglob("*")):
-                    if p.is_file():
+                    if p.is_file() and not p.is_symlink():
                         zf.write(p, arcname=p.relative_to(REVIEW_DIR).as_posix())
 
             data = json.loads((REPORTS_DIR / "final_results.json").read_text(encoding="utf-8"))

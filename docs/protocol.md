@@ -9,7 +9,7 @@ CV-3 (**"Seen before?"**) and the team **Beyond Surveillance (S8)** project are 
 
 ## Data & leakage protocol (Market-1501)
 
-1. Source: Official Market-1501 archive (`Market-1501-v15.09.15.zip`, Google Drive ID `0B8-rUzbwVRk0c054eEozWG9COHM`) or attached Kaggle dataset `pengcw1/market-1501`. Research-only; no Market-1501 pixels, screenshots, or contact sheets are committed to Git. No DukeMTMC.
+1. Source: Official Market-1501 archive (`Market-1501-v15.09.15.zip`, Google Drive ID `0B8-rUzbwVRk0c054eEozWG9COHM`). Research-only; no Market-1501 pixels, screenshots, or contact sheets are committed to Git. No DukeMTMC.
 2. Parsing: Only JPEG basenames matching `^(-?[0-9]+)_c([1-6])s([0-9]+)_([0-9]+)_([0-9]+)\.jpe?g$` are read. `gt_bbox` and multi-query extras are ignored.
 3. Disjoint training partitions (`np.random.default_rng(42)` over sorted positive PIDs): `551` fit, `80` selection, `120` calibration (`200` validation union).
 4. Selection checkpointing: One query per available `(pid, cam)` using the first sorted filename; sparse PIDs drop later cameras if needed to retain a cross-camera positive. Selection mAP selects the best epoch (earlier epoch wins ties).

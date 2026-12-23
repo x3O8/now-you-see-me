@@ -25,8 +25,8 @@ import numpy as np
 
 from core.preprocess import preprocess_batch, preprocess_hash
 from core.similarity import cosine_distance_matrix
-from training.dataset import MarketRecord, inventory_directory, resolve_market_root
-from training.split import load_pid_list
+from training.dataset import MarketRecord, inventory_directory, resolve_market_root, sha256_file
+from training.split import load_pid_list, verify_splits
 
 
 def build_selection_queries_and_gallery(
@@ -274,7 +274,7 @@ def extract_embeddings_onnx(
             {
                 "model_sha256": model_sha,
                 "preprocess_hash": p_hash,
-                "files": [r.filename for r in records],
+                "files": [(r.filename, sha256_file(r.path)) for r in records],
             },
             sort_keys=True,
         )
@@ -282,7 +282,7 @@ def extract_embeddings_onnx(
         cache_path = Path(cache_dir) / f"emb_{model_path.stem}_{key}.npy"
         if cache_path.is_file():
             cached = np.load(cache_path)
-            if cached.shape == (len(records), 512) and cached.dtype == np.float32:
+            if cached.shape == (len(records), 512) and cached.dtype == np.float32 and np.isfinite(cached).all():
                 return cached
 
     opts = ort.SessionOptions()
@@ -344,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data_root = resolve_market_root(args.root)
+    verify_splits(args.splits)
     sel_pids = set(load_pid_list(Path(args.splits) / "selection.txt"))
     all_train, _, _, _ = inventory_directory(
         data_root / "bounding_box_train", compute_sha256=False
