@@ -5,7 +5,7 @@
   "machine_shape": "NvidiaTeslaT4",
   "gpu_budget_hours": 25.0,
   "max_iterations": null,
-  "total_gpu_seconds_used": 8200.0,
+  "total_gpu_seconds_used": 9100.0,
   "poll_interval_minutes": 15,
   "sealed_official_test": true,
   "gcs_download_note": "storage.googleapis.com is unreachable from this remote VM proxy; metrics/JSON are read via stdout markers in kaggle.log from www.kaggle.com/api/v1/kernels/output. Binary release/best.onnx must be downloaded from Kaggle UI or pushed directly from Kaggle on the final run.",
@@ -25,15 +25,15 @@
     "note": "Prior manual Run 1 baseline (excluded from the 25h AutoML budget)."
   },
   "current_run": {
-    "run_id": "exp06_ibn_gem_pcb2",
-    "kernel_version": 5,
-    "config": "configs/exp06_ibn_gem_pcb2.yaml",
+    "run_id": "exp07_ibn_gem_cosface_p16",
+    "kernel_version": 6,
+    "config": "configs/exp07_ibn_gem_cosface_p16.yaml",
     "seed": 42,
-    "started_at_utc": "2026-12-23T22:33:27Z",
+    "started_at_utc": "2026-12-23T23:01:22Z",
     "status": "queued",
-    "hypothesis": "ResNet-18-IBN-a + global & 2-stripe horizontal GeM part fusion (1536->512 Linear + BNNeck, ~47.9 MB ONNX) with auxiliary branch CE losses (w=0.75) for occlusion/part robustness, reverting to winning Linear CE + P=16xK=4.",
+    "hypothesis": "TRUE CosFace (s=30.0, m=0.25, label_smoothing=0.05) on exact winning Exp 04 ResNet-18-IBN-a + GeM + P=16xK=4 (labels=labels verified fixed on line 570). Zero extra inference params (44.73 MB ONNX).",
     "run_final": false,
-    "commit_sha": "9bb6229"
+    "commit_sha": "1a7f9be"
   },
   "best_run": {
     "run_id": "exp04_ibn_a_gem_120ep",
@@ -207,7 +207,45 @@
       "export_passed": true,
       "onnx_sha256_prefix": "ef2bf2d37d3a7ad0",
       "commit_sha": "251c56e",
-      "diagnosis": "NOTE: A parallel edit dropped labels=labels in train.py, so exp05 ran NormSoftmax (s=30, m=0) + P=24 rather than true CosFace (m=0.25). Halved 5% misIDs (4->2) but lost 0.60 pts sel mAP and widened known_rej (20.06%->28.80%), likely due to fewer updates/ep (P=24 -> 88 vs 136) and slower epoch (21.0s). Bug fixed in 9bb6229 so true CosFace can be tested cleanly on P=16 in exp07."
+      "diagnosis": "NOTE: A parallel edit dropped labels=labels in train.py, so exp05 ran NormSoftmax (s=30, m=0) + P=24 rather than true CosFace (m=0.25). Halved 5% misIDs (4->2) but lost 0.60 pts sel mAP."
+    },
+    {
+      "run_id": "exp06_ibn_gem_pcb2",
+      "kernel_version": 5,
+      "config": "configs/exp06_ibn_gem_pcb2.yaml",
+      "seed": 42,
+      "status": "complete",
+      "started_at_utc": "2026-12-23T22:33:27Z",
+      "completed_detected_utc": "2026-12-23T23:00:27Z",
+      "train_seconds": 693.09,
+      "estimated_gpu_seconds": 900.0,
+      "epochs_completed": 35,
+      "best_epoch": 15,
+      "early_stopped": true,
+      "best_selection_map": 0.8097792812180155,
+      "best_selection_rank1": 0.91618,
+      "final_ce_loss": 1.1691,
+      "final_triplet_loss": 0.0736,
+      "final_active_hinge": 0.03,
+      "best_epoch_d_pos": 21.169,
+      "best_epoch_d_neg": 25.628,
+      "peak_vram_mb": 896.54,
+      "cal_tau_5pct": 0.358584,
+      "cal_strangers_accepted": "6/148 (4.05%)",
+      "cal_known_rejected": "138/309 (44.66%)",
+      "cal_correct_id": "168/309 (54.37%)",
+      "cal_misid": "3/309 (0.97%)",
+      "cal_1pct_strangers_accepted": "1/148 (0.68%)",
+      "cal_1pct_known_rejected": "187/309 (60.52%)",
+      "cal_1pct_correct_id": "120/309 (38.83%)",
+      "cal_1pct_misid": "2/309 (0.65%)",
+      "export_max_feature_abs_err": 3.725e-7,
+      "export_top5_agreement": 1.0,
+      "export_passed": true,
+      "onnx_bytes": 47885604,
+      "cpu_2t_p50_ms": 65.729,
+      "commit_sha": "9bb6229",
+      "diagnosis": "Negative result (fast early stop ep 35, best ep 15): random Linear(1536->512) bottleneck (+786k params) overfit 551 fitting IDs (d+ exploded to 28.0 vs 17.6 in exp04). Lesson: stick to zero-extra-param geometric/loss/norm inductive biases on 551 IDs."
     }
   ]
 }
