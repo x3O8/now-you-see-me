@@ -1,0 +1,58 @@
+# CV-3 AutoML Exp 07 — Exact Exp 04 + TRUE CosFace (s=30, m=0.25, label_smoothing=0.05) on P=16
+# Hypothesis vs Exp 04 (88.29% sel mAP, 95.09% sel R1, 20.06% cal known_rej @ 5%, 0.00% misID @ 1%):
+#   1. exp05 accidentally dropped labels=labels (ran NormSoftmax m=0) AND used P=24 (88 upd/ep),
+#      yet STILL halved 5% misIDs (4 -> 2). Now labels=labels is fixed (commit 9bb6229).
+#   2. Test TRUE CosFace angular margin (s=30.0, m=0.25) with gentler label_smoothing=0.05 on
+#      exact winning Exp 04 architecture (ResNet-18-IBN-a, GeM, P=16xK=4, 136 upd/ep, 44.73 MB ONNX)
+#      — zero extra inference parameters, zero overfitting bottleneck unlike PCB-2 exp06.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp07_ibn_gem_cosface_p16
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+  part_stripes: 0
+  classifier_type: cosface
+  cosface_scale: 30.0
+  cosface_margin: 0.25
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0006
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.05
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 20
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64
