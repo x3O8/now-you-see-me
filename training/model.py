@@ -449,10 +449,11 @@ def batch_hard_triplet_loss(
       - 'cosine_soft': cosine distance with softplus(d+ - d-) (no dead hinges)
       - 'euclidean': Euclidean distance on features with hard hinge margin
       - 'euclidean_soft': Euclidean distance with softplus(d+ - d-) (FastReID/BoT default)
+      - 'euclidean_wrt': Weighted Regularized Triplet (Ye et al., TPAMI 2021 AGW)
     """
     if z.ndim != 2:
         raise ValueError(f"Expected 2-D embedding batch, got shape {tuple(z.shape)}.")
-    if mode not in ("cosine", "cosine_soft", "euclidean", "euclidean_soft"):
+    if mode not in ("cosine", "cosine_soft", "euclidean", "euclidean_soft", "euclidean_wrt"):
         raise ValueError(f"Unsupported triplet mode: {mode!r}")
 
     if mode.startswith("cosine"):
@@ -475,7 +476,14 @@ def batch_hard_triplet_loss(
     hard_pos, hard_pos_idx = pos_dists.max(dim=1)
     hard_neg, hard_neg_idx = neg_dists.min(dim=1)
 
-    if mode.endswith("_soft"):
+    if mode == "euclidean_wrt":
+        pos_w = torch.softmax(pos_dists, dim=1)
+        neg_w = torch.softmax(-neg_dists, dim=1)
+        w_pos = (pos_w * d_mat.masked_fill(~pos, 0.0)).sum(dim=1)
+        w_neg = (neg_w * d_mat.masked_fill(~neg, 0.0)).sum(dim=1)
+        hinge = F.softplus(w_pos - w_neg)
+        active_frac = float((w_pos > w_neg).float().mean().detach().item())
+    elif mode.endswith("_soft"):
         hinge = F.softplus(hard_pos - hard_neg)
         active_frac = float((hard_pos > hard_neg).float().mean().detach().item())
     else:

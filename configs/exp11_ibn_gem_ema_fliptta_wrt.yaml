@@ -1,0 +1,59 @@
+# CV-3 AutoML Exp 11 — Champion Exp 09 + AGW Weighted Regularized Triplet (euclidean_wrt)
+# Hypothesis:
+#   Exp 10 (Center Loss) collapsed unnormalized Euclidean feature scale (d- dropped 25.6 -> 14.6),
+#   confirming we must keep inter-class geometry un-shrunk.
+#   Weighted Regularized Triplet (Ye et al., TPAMI 2021 AGW) replaces single-pair max/min mining
+#   with softmax-weighted pooling over ALL positives and negatives per anchor in the PK batch,
+#   giving smoother gradients less sensitive to single occluded/noisy crops — zero extra params,
+#   exact 44.76 MB flip-TTA ONNX graph.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp11_ibn_gem_ema_fliptta_wrt
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_wrt
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 30
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64
