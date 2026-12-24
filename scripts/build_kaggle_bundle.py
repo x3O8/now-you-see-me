@@ -302,6 +302,16 @@ def print_summary() -> None:
                 f"({{op['known_rejected_rate']*100:.2f}}%) | "
                 f"misid={{op['known_misidentified_count']}}/{{op['known_total']}}"
             )
+    if RUN_FINAL:
+        for label, fpath in (
+            ("BENCHMARK_JSON", REPORTS_DIR / "benchmark_kaggle_cpu.json"),
+            ("FROZEN_MANIFEST_JSON", RELEASE_DIR / "frozen.json"),
+            ("MODEL_MANIFEST_JSON", RELEASE_DIR / "model_manifest.json"),
+        ):
+            if fpath.is_file():
+                print(f"=== {{label}}_START ===")
+                print(fpath.read_text(encoding="utf-8").strip())
+                print(f"=== {{label}}_END ===")
 
 
 def main() -> int:
