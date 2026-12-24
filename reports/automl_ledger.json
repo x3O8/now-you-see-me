@@ -27,10 +27,12 @@
   "current_run": {
     "run_id": "exp10_ibn_gem_ema_fliptta_center",
     "kernel_version": 9,
+    "active_slug": "eatradium/cv-3-automl-r18",
+    "slug_note": "v9 pushed with --title 'CV-3 AutoML R18' which renamed kernelId 154447599 to eatradium/cv-3-automl-r18; poll that slug for v9, and pass --title 'CV3 AutoML R18' on v10 push to restore eatradium/cv3-automl-r18.",
     "config": "configs/exp10_ibn_gem_ema_fliptta_center.yaml",
     "seed": 42,
     "started_at_utc": "2026-12-24T01:18:27Z",
-    "status": "queued",
+    "status": "running",
     "hypothesis": "Add BoT Center Loss (w=0.0005, SGD lr=0.5 on pre-BN features, zero extra inference params) to champion exp09 so same-ID clusters keep tightening after euclidean_soft triplet hits hinge=0.00 around ep 81.",
     "run_final": false,
     "commit_sha": "6485e3b"
