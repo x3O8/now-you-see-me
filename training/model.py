@@ -6,12 +6,14 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchvision.models import (
+    ConvNeXt_Tiny_Weights,
     DenseNet121_Weights,
     EfficientNet_V2_S_Weights,
     RegNet_Y_1_6GF_Weights,
     ResNet18_Weights,
     ResNet34_Weights,
     ResNet50_Weights,
+    convnext_tiny,
     densenet121,
     efficientnet_v2_s,
     regnet_y_1_6gf,
@@ -106,6 +108,7 @@ SUPPORTED_ARCHS = (
     "densenet121",
     "efficientnet_v2_s",
     "regnet_y_1_6gf",
+    "convnext_tiny",
 )
 
 
@@ -181,6 +184,13 @@ def build_resnet_backbone(
         if last_stride == 1:
             _clear_first_stride2(raw.features[6])
         return _ProjPoolBackbone(raw.features, in_channels=1280, pooling=pooling, relu_before_pool=False)
+
+    if arch == "convnext_tiny":
+        weights = ConvNeXt_Tiny_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = convnext_tiny(weights=weights)
+        # Keep ConvNeXt native stride=2 downsampling (8x4 spatial, large 7x7 kernels) and LayerNorm2d.
+        features = nn.Sequential(raw.features, raw.avgpool, raw.classifier[0])
+        return _ProjPoolBackbone(features, in_channels=768, pooling="avg", relu_before_pool=False)
 
     # regnet_y_1_6gf
     weights = RegNet_Y_1_6GF_Weights.IMAGENET1K_V2 if pretrained else None

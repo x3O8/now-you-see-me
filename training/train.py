@@ -345,6 +345,168 @@ def _save_plot(rows: list[dict[str, Any]], out_path: Path) -> None:
     plt.close(fig)
 
 
+def _train_kd_teacher(
+    kd_cfg: dict[str, Any],
+    *,
+    dataset: MarketTrainDataset,
+    fit_records: list[MarketRecord],
+    num_classes: int,
+    sel_queries: list[MarketRecord],
+    sel_gallery: list[MarketRecord],
+    device: torch.device,
+    use_amp: bool,
+    p: int,
+    k: int,
+    passes_per_epoch: int,
+    seed: int,
+    num_workers: int,
+    block_size: int,
+    label_smoothing: float,
+    triplet_margin: float,
+    triplet_weight: float,
+    triplet_mode: str,
+) -> tuple[ReIDTrainModel, dict[str, Any]]:
+    """Train a frozen KD teacher on the exact fit split (selecting strictly by selection mAP)."""
+    t_arch = str(kd_cfg["teacher_arch"])
+    t_epochs = int(kd_cfg.get("teacher_epochs", 55))
+    t_warmup = int(kd_cfg.get("teacher_warmup_epochs", 6))
+    t_lr = float(kd_cfg.get("teacher_lr", 2e-4))
+    t_wd = float(kd_cfg.get("teacher_weight_decay", 1e-3))
+    t_pool = str(kd_cfg.get("teacher_pooling", "avg"))
+    t_ibn = bool(kd_cfg.get("teacher_ibn_a", False))
+    t_ls = int(kd_cfg.get("teacher_last_stride", 2))
+    t_ema_decay = float(kd_cfg.get("teacher_ema_decay", 0.998))
+    t_patience = int(kd_cfg.get("teacher_early_stop_patience", 25))
+    t_seed = int(kd_cfg.get("teacher_seed", seed + 100))
+
+    seed_everything(t_seed)
+    t_sampler = PKBatchSampler(
+        fit_records, p=p, k=k, seed=t_seed, passes_per_epoch=passes_per_epoch
+    )
+    print(
+        f"=== KD TEACHER START === arch={t_arch} ls={t_ls} pool={t_pool} ibn={t_ibn} "
+        f"ep={t_epochs} lr={t_lr} wd={t_wd} ema={t_ema_decay}",
+        flush=True,
+    )
+    teacher = ReIDTrainModel(
+        num_classes=num_classes,
+        arch=t_arch,
+        pretrained=True,
+        last_stride=t_ls,
+        use_bnneck=True,
+        pooling=t_pool,
+        ibn_a=t_ibn,
+        unfreeze_all=True,
+    ).to(device)
+    t_ema = _ModelEMA(teacher, decay=t_ema_decay) if t_ema_decay > 0.0 else None
+    t_opt = _build_optimizer(teacher, t_lr, t_lr, t_wd)
+    t_sched = _build_scheduler(t_opt, epochs=t_epochs, warmup_epochs=t_warmup, min_lr_ratio=0.01)
+    t_scaler = torch.amp.GradScaler("cuda", enabled=use_amp) if device.type == "cuda" else None
+
+    best_map = -1.0
+    best_r1 = -1.0
+    best_ep = 0
+    no_imp = 0
+    t_total_sec = 0.0
+    tmp_dir = Path("/tmp/cv3_teacher")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    best_ckpt = tmp_dir / "teacher_best.pt"
+
+    for ep in range(1, t_epochs + 1):
+        t0 = time.perf_counter()
+        teacher.train()
+        loader = DataLoader(
+            dataset,
+            batch_sampler=t_sampler,
+            num_workers=num_workers,
+            pin_memory=(device.type == "cuda"),
+            prefetch_factor=(2 if num_workers > 0 else None),
+        )
+        ce_sum = 0.0
+        tri_sum = 0.0
+        updates = 0
+        for images, labels, _, _, _ in loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            t_opt.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+                logits, z, raw_feat = teacher(images, return_raw=True, labels=labels)
+                ce_l = F.cross_entropy(logits, labels, label_smoothing=label_smoothing)
+            tri_inp = z.float() if triplet_mode.startswith("cosine") else raw_feat.float()
+            tri_l, _, _ = batch_hard_triplet_loss(
+                tri_inp, labels, margin=triplet_margin, mode=triplet_mode
+            )
+            loss = ce_l + triplet_weight * tri_l
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Nonfinite teacher loss at ep {ep}, update {updates}.")
+            if t_scaler is not None and use_amp:
+                t_scaler.scale(loss).backward()
+                t_scaler.step(t_opt)
+                t_scaler.update()
+            else:
+                loss.backward()
+                t_opt.step()
+            if t_ema is not None:
+                t_ema.update(teacher)
+            ce_sum += float(ce_l.detach().item())
+            tri_sum += float(tri_l.detach().item())
+            updates += 1
+        t_sched.step()
+        raw_m = _evaluate_selection(teacher, sel_queries, sel_gallery, device=device, block_size=block_size)
+        ema_m = (
+            _evaluate_selection(t_ema.ema_model, sel_queries, sel_gallery, device=device, block_size=block_size)
+            if (t_ema is not None and ep >= 12)
+            else None
+        )
+        ep_sec = time.perf_counter() - t0
+        t_total_sec += ep_sec
+        r_map, r_r1 = float(raw_m["mAP"]), float(raw_m["rank1"])
+        e_map = float(ema_m["mAP"]) if ema_m is not None else -1.0
+        e_r1 = float(ema_m["rank1"]) if ema_m is not None else -1.0
+        if ema_m is not None and e_map > r_map:
+            c_map, c_r1, c_mod = e_map, e_r1, t_ema.ema_model
+        else:
+            c_map, c_r1, c_mod = r_map, r_r1, teacher
+        e_str = f" ema={e_map:.4f}/{e_r1:.4f}" if ema_m is not None else ""
+        if ep == 1 or ep % 5 == 0 or c_map > best_map or ep == t_epochs:
+            print(
+                f"Teacher Ep {ep:02d}/{t_epochs} | ce={ce_sum/updates:.4f} tri={tri_sum/updates:.4f} "
+                f"| sel R1={r_r1:.4f} mAP={r_map:.4f}{e_str} | {ep_sec:.1f}s",
+                flush=True,
+            )
+        if c_map > best_map:
+            best_map, best_r1, best_ep, no_imp = c_map, c_r1, ep, 0
+            torch.save(c_mod.state_dict(), best_ckpt)
+        else:
+            no_imp += 1
+            if no_imp >= t_patience:
+                print(f"Teacher early stopping at ep {ep} (best ep={best_ep}, mAP={best_map:.5f}).", flush=True)
+                break
+
+    del t_ema, t_opt, t_sched, t_scaler
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    teacher.load_state_dict(torch.load(best_ckpt, map_location=device, weights_only=True))
+    teacher.eval()
+    for param in teacher.parameters():
+        param.requires_grad_(False)
+    info = {
+        "teacher_arch": t_arch,
+        "teacher_last_stride": t_ls,
+        "teacher_pooling": t_pool,
+        "teacher_best_epoch": best_ep,
+        "teacher_best_selection_map": round(best_map, 6),
+        "teacher_best_selection_rank1": round(best_r1, 5),
+        "teacher_total_seconds": round(t_total_sec, 2),
+    }
+    print(
+        f"=== KD_TEACHER_DONE === arch={t_arch} best_ep={best_ep} "
+        f"sel_mAP={best_map*100:.2f}% sel_R1={best_r1*100:.2f}% train_sec={t_total_sec:.1f}s",
+        flush=True,
+    )
+    return teacher, info
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train CV-3 ResNet-18 metric encoder.")
     parser.add_argument("--config", default="configs/r18.yaml")
@@ -480,10 +642,44 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
+    kd_cfg = cfg.get("kd") or {}
+    kd_teacher: ReIDTrainModel | None = None
+    kd_info: dict[str, Any] | None = None
+    kd_temp = float(kd_cfg.get("temperature", 4.0))
+    kd_alpha_kl = float(kd_cfg.get("alpha_kl", 0.0))
+    kd_beta_rkd = float(kd_cfg.get("beta_rkd", 0.0))
+    if kd_cfg.get("teacher_arch") and not args.resume:
+        kd_teacher, kd_info = _train_kd_teacher(
+            kd_cfg,
+            dataset=dataset,
+            fit_records=fit_records,
+            num_classes=len(sorted_fit_pids),
+            sel_queries=sel_queries,
+            sel_gallery=sel_gallery,
+            device=device,
+            use_amp=use_amp,
+            p=p,
+            k=k,
+            passes_per_epoch=passes_per_epoch,
+            seed=seed,
+            num_workers=num_workers,
+            block_size=block_size,
+            label_smoothing=label_smoothing,
+            triplet_margin=margin,
+            triplet_weight=triplet_weight,
+            triplet_mode=triplet_mode,
+        )
+        # Re-seed and rebuild sampler so student sees clean reproducible batches.
+        seed_everything(seed)
+        sampler = PKBatchSampler(
+            fit_records, p=p, k=k, seed=seed, passes_per_epoch=passes_per_epoch
+        )
+
     print(
         f"Training on device={device} amp={use_amp} arch={arch} last_stride={last_stride} "
         f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
         f"aux_w={aux_loss_weight} ctr_w={center_loss_weight} cls={classifier_type} ema={ema_decay} "
+        f"kd={kd_cfg.get('teacher_arch') or 'off'}(kl={kd_alpha_kl},rkd={kd_beta_rkd},T={kd_temp}) "
         f"gray={random_grayscale_prob} er_val={random_erasing_value} "
         f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
         f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
@@ -608,6 +804,8 @@ def main(argv: list[str] | None = None) -> int:
         ce_sum = 0.0
         tri_sum = 0.0
         ctr_sum = 0.0
+        kl_sum = 0.0
+        rkd_sum = 0.0
         tot_sum = 0.0
         hinge_sum = 0.0
         hpos_sum = 0.0
@@ -649,6 +847,29 @@ def main(argv: list[str] | None = None) -> int:
                 ctr_loss = center_criterion(raw_feat.float(), labels)
                 total_loss = total_loss + center_loss_weight * ctr_loss
                 ctr_val = float(ctr_loss.detach().item())
+            kl_val = 0.0
+            rkd_val = 0.0
+            if kd_teacher is not None and (kd_alpha_kl > 0.0 or kd_beta_rkd > 0.0):
+                with torch.no_grad(), torch.amp.autocast(device_type=device.type, enabled=use_amp):
+                    t_logits, _, t_raw = kd_teacher(images, return_raw=True)
+                if kd_alpha_kl > 0.0:
+                    kl_loss = (
+                        F.kl_div(
+                            F.log_softmax(logits.float() / kd_temp, dim=1),
+                            F.softmax(t_logits.float() / kd_temp, dim=1),
+                            reduction="batchmean",
+                        )
+                        * (kd_temp * kd_temp)
+                    )
+                    total_loss = total_loss + kd_alpha_kl * kl_loss
+                    kl_val = float(kl_loss.detach().item())
+                if kd_beta_rkd > 0.0:
+                    # Rotation-invariant relational similarity alignment on pre-BN unit vectors (no double BN update).
+                    s_u = z.float()
+                    t_u = F.normalize(t_raw.float(), p=2, dim=1, eps=1e-12)
+                    rkd_loss = F.smooth_l1_loss(s_u @ s_u.T, t_u @ t_u.T, beta=0.1) * 10.0
+                    total_loss = total_loss + kd_beta_rkd * rkd_loss
+                    rkd_val = float(rkd_loss.detach().item())
 
             if not torch.isfinite(total_loss):
                 raise RuntimeError(f"Nonfinite loss at epoch {epoch}, update {updates}.")
@@ -680,6 +901,8 @@ def main(argv: list[str] | None = None) -> int:
             ce_sum += float(ce_loss.detach().item())
             tri_sum += float(tri_loss.detach().item())
             ctr_sum += ctr_val
+            kl_sum += kl_val
+            rkd_sum += rkd_val
             tot_sum += float(total_loss.detach().item())
             hinge_sum += tri_stats["active_hinge_fraction"]
             hpos_sum += tri_stats["mean_hard_pos"]
@@ -736,6 +959,8 @@ def main(argv: list[str] | None = None) -> int:
             "ce_loss": round(ce_sum / updates, 5),
             "triplet_loss": round(tri_sum / updates, 5),
             "center_loss": round(ctr_sum / updates, 5) if center_criterion is not None else None,
+            "kd_kl_loss": round(kl_sum / updates, 5) if kd_teacher is not None else None,
+            "kd_rkd_loss": round(rkd_sum / updates, 5) if kd_teacher is not None else None,
             "total_loss": round(tot_sum / updates, 5),
             "active_hinge_fraction": round(hinge_sum / updates, 4),
             "mean_hard_pos": round(hpos_sum / updates, 4),
@@ -758,8 +983,9 @@ def main(argv: list[str] | None = None) -> int:
 
         ema_str = f" ema={ema_map:.4f}/{ema_r1:.4f}" if ema_metrics is not None else ""
         ctr_str = f" ctr={row['center_loss']:.1f}" if center_criterion is not None else ""
+        kd_str = f" kd={row['kd_kl_loss']:.3f}/{row['kd_rkd_loss']:.3f}" if kd_teacher is not None else ""
         print(
-            f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f}{ctr_str} "
+            f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f}{ctr_str}{kd_str} "
             f"hinge={row['active_hinge_fraction']:.2f} d+={row['mean_hard_pos']:.3f} "
             f"d-={row['mean_hard_neg']:.3f} | sel R1={raw_r1:.4f} mAP={raw_map:.4f}{ema_str} "
             f"| {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB",
@@ -868,6 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
             "aux_loss_weight": aux_loss_weight,
             "center_loss_weight": center_loss_weight,
             "center_lr": center_lr,
+            "kd_teacher": kd_info,
             "classifier_type": classifier_type,
             "ema_decay": ema_decay,
             "triplet_mode": triplet_mode,
