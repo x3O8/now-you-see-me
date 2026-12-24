@@ -188,15 +188,17 @@ class EmbeddingWrapper(nn.Module):
         *,
         bnneck: nn.BatchNorm1d | None = None,
         part_pool: PartFusionPool | None = None,
+        flip_tta: bool = False,
         eps: float = EPS,
     ) -> None:
         super().__init__()
         self.backbone = backbone
         self.part_pool = part_pool
         self.bnneck = bnneck
+        self.flip_tta = bool(flip_tta)
         self.eps = float(eps)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _encode_once(self, x: torch.Tensor) -> torch.Tensor:
         features = self.backbone(x)
         if self.part_pool is not None:
             features = self.part_pool(features)
@@ -204,6 +206,15 @@ class EmbeddingWrapper(nn.Module):
             features = self.bnneck(features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         return features / norm
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        z = self._encode_once(x)
+        if self.flip_tta:
+            zf = self._encode_once(torch.flip(x, dims=[3]))
+            s = z + zf
+            norm = torch.linalg.norm(s, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
+            return s / norm
+        return z
 
 
 class CosFaceLinear(nn.Module):

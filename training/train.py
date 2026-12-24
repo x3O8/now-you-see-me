@@ -386,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     pooling = str(cfg.get("model", {}).get("pooling", "avg"))
     ibn_a = bool(cfg.get("model", {}).get("ibn_a", False))
     part_stripes = int(cfg.get("model", {}).get("part_stripes", 0))
+    flip_tta = bool(cfg.get("model", {}).get("flip_tta", False))
     classifier_type = str(cfg.get("model", {}).get("classifier_type", "linear"))
     cosface_scale = float(cfg.get("model", {}).get("cosface_scale", 30.0))
     cosface_margin = float(cfg.get("model", {}).get("cosface_margin", 0.25))
@@ -746,6 +747,7 @@ def main(argv: list[str] | None = None) -> int:
                     "pooling": pooling,
                     "ibn_a": ibn_a,
                     "part_stripes": part_stripes,
+                    "flip_tta": flip_tta,
                     "backbone_state": chosen_model.backbone.state_dict(),
                     "part_pool_state": (
                         chosen_model.part_pool.state_dict()
@@ -775,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
                 "pooling": pooling,
                 "ibn_a": ibn_a,
                 "part_stripes": part_stripes,
+                "flip_tta": flip_tta,
                 "backbone_state": model.backbone.state_dict(),
                 "part_pool_state": (
                     model.part_pool.state_dict() if model.part_pool is not None else None
@@ -816,6 +819,7 @@ def main(argv: list[str] | None = None) -> int:
             "pooling": pooling,
             "ibn_a": ibn_a,
             "part_stripes": part_stripes,
+            "flip_tta": flip_tta,
             "aux_loss_weight": aux_loss_weight,
             "classifier_type": classifier_type,
             "ema_decay": ema_decay,
