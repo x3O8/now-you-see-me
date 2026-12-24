@@ -1,0 +1,61 @@
+# CV-3 AutoML Exp 10 — Champion Exp 09 + Center Loss (BoT, zero extra inference params)
+# Hypothesis:
+#   In Exp 09 (88.36% single / 88.69% flip-TTA, 17.48% cal known_rej @ 5%, 32.69% @ 1%):
+#   euclidean_soft triplet hit hinge=0.00 and tri=0.0088 by ep 81, leaving d+ flat at ~17.6
+#   through ep 115 (softplus gradient vanishes exponentially once d+ < d-).
+#   Center Loss (Luo et al. CVPRW 2019 BoT, w=0.0005, SGD lr=0.5 on pre-BN features) pulls
+#   all same-ID embeddings continuously toward their class centers to tighten clusters and
+#   cut open-set false rejects — adding ZERO parameters or latency to the 44.76 MB ONNX graph.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp10_ibn_gem_ema_fliptta_center
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  center_loss_weight: 0.0005
+  center_lr: 0.5
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 30
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

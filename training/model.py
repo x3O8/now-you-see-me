@@ -242,6 +242,28 @@ class CosFaceLinear(nn.Module):
             return cosine * self.scale
 
 
+class CenterLoss(nn.Module):
+    """Center loss (Wen et al., ECCV 2016; Luo et al., CVPRW 2019 BoT).
+
+    Computes mean_i ||x_i - c_{y_i}||_2^2 in FP32 so it is safe under AMP.
+    Callers using weight w should multiply center grads by 1/w before stepping
+    the separate SGD center optimizer (zero weight decay), matching reid-strong-baseline.
+    """
+
+    def __init__(self, num_classes: int, feat_dim: int = EMBEDDING_DIM) -> None:
+        super().__init__()
+        self.num_classes = int(num_classes)
+        self.feat_dim = int(feat_dim)
+        self.centers = nn.Parameter(torch.randn(self.num_classes, self.feat_dim) * 0.01)
+
+    def forward(self, x: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            x_f = x.float()
+            c_f = self.centers.float()
+            selected = c_f.index_select(0, labels)
+            return (x_f - selected).pow(2).sum(dim=1).mean()
+
+
 class ReIDTrainModel(nn.Module):
     """Fine-tuning wrapper combining 512-D backbone, optional part fusion, BNNeck, and classifier head."""
 

@@ -37,7 +37,7 @@ from training.dataset import (
     inventory_directory,
     resolve_market_root,
 )
-from training.model import ReIDTrainModel, batch_hard_triplet_loss
+from training.model import CenterLoss, ReIDTrainModel, batch_hard_triplet_loss
 from training.split import load_pid_list, verify_splits
 
 
@@ -401,6 +401,8 @@ def main(argv: list[str] | None = None) -> int:
     triplet_weight = float(cfg["optim"].get("triplet_weight", 1.0))
     triplet_mode = str(cfg["optim"].get("triplet_mode", "cosine"))
     aux_loss_weight = float(cfg["optim"].get("aux_loss_weight", 0.0))
+    center_loss_weight = float(cfg["optim"].get("center_loss_weight", 0.0))
+    center_lr = float(cfg["optim"].get("center_lr", 0.5))
     unfreeze_all = bool(cfg["optim"].get("unfreeze_all", False))
     unfreeze_after = int(cfg["optim"].get("unfreeze_layer3_after_epoch", 2))
     patience = int(cfg["optim"]["early_stop_patience"])
@@ -480,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Training on device={device} amp={use_amp} last_stride={last_stride} "
         f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
-        f"aux_w={aux_loss_weight} cls={classifier_type} ema={ema_decay} "
+        f"aux_w={aux_loss_weight} ctr_w={center_loss_weight} cls={classifier_type} ema={ema_decay} "
         f"gray={random_grayscale_prob} er_val={random_erasing_value} "
         f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
         f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
@@ -502,6 +504,11 @@ def main(argv: list[str] | None = None) -> int:
         unfreeze_all=unfreeze_all,
     ).to(device)
     ema = _ModelEMA(model, decay=ema_decay) if ema_decay > 0.0 else None
+    center_criterion: CenterLoss | None = None
+    center_optimizer: torch.optim.SGD | None = None
+    if center_loss_weight > 0.0:
+        center_criterion = CenterLoss(num_classes=len(sorted_fit_pids)).to(device)
+        center_optimizer = torch.optim.SGD(center_criterion.parameters(), lr=center_lr, weight_decay=0.0)
     layer3_unfrozen = bool(unfreeze_all)
     optimizer = _build_optimizer(model, backbone_lr, head_lr, weight_decay)
     scheduler = _build_scheduler(
@@ -541,8 +548,12 @@ def main(argv: list[str] | None = None) -> int:
         if model.bnneck is not None and ckpt.get("bnneck_state") is not None:
             model.bnneck.load_state_dict(ckpt["bnneck_state"])
         model.classifier.load_state_dict(ckpt["classifier_state"])
+        if center_criterion is not None and ckpt.get("center_state") is not None:
+            center_criterion.load_state_dict(ckpt["center_state"])
         optimizer = _build_optimizer(model, backbone_lr, head_lr, weight_decay)
         optimizer.load_state_dict(ckpt["optimizer_state"])
+        if center_optimizer is not None and ckpt.get("center_optimizer_state") is not None:
+            center_optimizer.load_state_dict(ckpt["center_optimizer_state"])
         scheduler = _build_scheduler(
             optimizer, epochs=epochs, warmup_epochs=warmup_epochs, min_lr_ratio=min_lr_ratio
         )
@@ -594,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
 
         ce_sum = 0.0
         tri_sum = 0.0
+        ctr_sum = 0.0
         tot_sum = 0.0
         hinge_sum = 0.0
         hpos_sum = 0.0
@@ -605,6 +617,8 @@ def main(argv: list[str] | None = None) -> int:
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
+            if center_optimizer is not None:
+                center_optimizer.zero_grad(set_to_none=True)
 
             with torch.amp.autocast(
                 device_type=device.type, enabled=use_amp
@@ -628,22 +642,42 @@ def main(argv: list[str] | None = None) -> int:
                 tri_inp, labels, margin=margin, mode=triplet_mode
             )
             total_loss = ce_loss + triplet_weight * tri_loss + aux_loss_weight * aux_loss
+            ctr_val = 0.0
+            if center_criterion is not None and center_loss_weight > 0.0:
+                ctr_loss = center_criterion(raw_feat.float(), labels)
+                total_loss = total_loss + center_loss_weight * ctr_loss
+                ctr_val = float(ctr_loss.detach().item())
 
             if not torch.isfinite(total_loss):
                 raise RuntimeError(f"Nonfinite loss at epoch {epoch}, update {updates}.")
 
             if scaler is not None and use_amp:
                 scaler.scale(total_loss).backward()
+                if center_criterion is not None and center_optimizer is not None:
+                    inv_w = 1.0 / center_loss_weight
+                    for param in center_criterion.parameters():
+                        if param.grad is not None:
+                            param.grad.mul_(inv_w)
                 scaler.step(optimizer)
+                if center_optimizer is not None:
+                    scaler.step(center_optimizer)
                 scaler.update()
             else:
                 total_loss.backward()
+                if center_criterion is not None and center_optimizer is not None:
+                    inv_w = 1.0 / center_loss_weight
+                    for param in center_criterion.parameters():
+                        if param.grad is not None:
+                            param.grad.mul_(inv_w)
                 optimizer.step()
+                if center_optimizer is not None:
+                    center_optimizer.step()
             if ema is not None:
                 ema.update(model)
 
             ce_sum += float(ce_loss.detach().item())
             tri_sum += float(tri_loss.detach().item())
+            ctr_sum += ctr_val
             tot_sum += float(total_loss.detach().item())
             hinge_sum += tri_stats["active_hinge_fraction"]
             hpos_sum += tri_stats["mean_hard_pos"]
@@ -699,6 +733,7 @@ def main(argv: list[str] | None = None) -> int:
             "epoch": epoch,
             "ce_loss": round(ce_sum / updates, 5),
             "triplet_loss": round(tri_sum / updates, 5),
+            "center_loss": round(ctr_sum / updates, 5) if center_criterion is not None else None,
             "total_loss": round(tot_sum / updates, 5),
             "active_hinge_fraction": round(hinge_sum / updates, 4),
             "mean_hard_pos": round(hpos_sum / updates, 4),
@@ -720,8 +755,9 @@ def main(argv: list[str] | None = None) -> int:
         hardest_log.extend(epoch_hardest)
 
         ema_str = f" ema={ema_map:.4f}/{ema_r1:.4f}" if ema_metrics is not None else ""
+        ctr_str = f" ctr={row['center_loss']:.1f}" if center_criterion is not None else ""
         print(
-            f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f} "
+            f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f}{ctr_str} "
             f"hinge={row['active_hinge_fraction']:.2f} d+={row['mean_hard_pos']:.3f} "
             f"d-={row['mean_hard_neg']:.3f} | sel R1={raw_r1:.4f} mAP={raw_map:.4f}{ema_str} "
             f"| {epoch_sec:.1f}s vram={peak_vram_mb:.0f}MB",
@@ -791,7 +827,11 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 "splits_manifest_digest": split_digest,
                 "classifier_state": model.classifier.state_dict(),
+                "center_state": center_criterion.state_dict() if center_criterion is not None else None,
                 "optimizer_state": optimizer.state_dict(),
+                "center_optimizer_state": (
+                    center_optimizer.state_dict() if center_optimizer is not None else None
+                ),
                 "scheduler_state": scheduler.state_dict(),
                 "scaler_state": scaler.state_dict() if scaler is not None else None,
                 "sampler_state": sampler.get_state(),
@@ -821,6 +861,8 @@ def main(argv: list[str] | None = None) -> int:
             "part_stripes": part_stripes,
             "flip_tta": flip_tta,
             "aux_loss_weight": aux_loss_weight,
+            "center_loss_weight": center_loss_weight,
+            "center_lr": center_lr,
             "classifier_type": classifier_type,
             "ema_decay": ema_decay,
             "triplet_mode": triplet_mode,
