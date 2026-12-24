@@ -1,0 +1,59 @@
+# CV-3 AutoML Exp 09 — Champion Exp 04 + EMA (0.998) + In-Graph Flip-TTA (44.73 MB ONNX)
+# Hypothesis combining our two verified wins:
+#   - Exp 04 clean augmentations (CJ=0.20, RE value=0.0, wd=0.0005, 120 ep) beat Exp 08's heavier
+#     augs on raw mAP (88.29% vs 86.65% at early stop).
+#   - Exp 08 proved EMA (0.998) adds +2.2 to +3.0 pts mAP over raw on every epoch (96.24% R1!),
+#     AND horizontal-flip TTA added another +0.70 pts mAP for free (zero extra weights!).
+#   - Saving best.pt with flip_tta=true embeds 0.5*(norm(f(x)) + norm(f(flip(x)))) directly inside
+#     the exact same 44.73 MB [B,3,256,128]->[B,512] FP32 ONNX graph (core/preprocess.py unchanged).
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp09_ibn_gem_ema_fliptta
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 25
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

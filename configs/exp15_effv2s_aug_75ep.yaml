@@ -1,0 +1,64 @@
+# CV-3 AutoML Exp 15 — Champion Exp 14 (EfficientNetV2-S + augs) with 75-ep Cosine Cooldown
+# Hypothesis:
+#   Exp 14 broke ALL records at ep 44 (EMA): 90.16% sel mAP, 96.82% single / 97.11% flip R1,
+#   and slashed cal known_rej IN HALF vs Exp 13:
+#     - 1% budget: 41.75% -> 23.62% (76.05% correct, 0.32% misID)
+#     - 5% budget: 18.12% ->  9.06% (90.61% correct, 0.32% misID = 1/309!)
+#     - 10% budget: 5.50% ->  4.53% (95.15% correct, 0.32% misID = 1/309!)
+#   Because epochs=130 kept LR near ~2.5e-4 past ep 44, raw bounced (86-88%) and EMA drifted
+#   down, early-stopping at ep 74 before cosine decay ever cooled LR.
+#   Pure schedule fix: epochs=75, warmup=8, patience=35 anneals LR smoothly right through the
+#   ep 40-75 sweet spot into a wide, low-loss flat basin (zero extra inference cost, 83.38 MB).
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp15_effv2s_aug_75ep
+reports_dir: reports
+
+model:
+  arch: efficientnet_v2_s
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: false
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_grayscale_prob: 0.05
+  random_erasing_prob: 0.5
+  random_erasing_value: "random"
+
+optim:
+  epochs: 75
+  warmup_epochs: 8
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 35
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

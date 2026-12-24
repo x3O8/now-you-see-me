@@ -1,0 +1,61 @@
+# CV-3 AutoML Exp 14 — Champion Exp 13 (EfficientNetV2-S) + Clean Reg Augs + 130 ep
+# Hypothesis:
+#   Exp 13 (EfficientNetV2-S, 83.38 MB ONNX) smashed 90% (90.09% single / 90.40% flip-TTA mAP,
+#   96.53% R1, 5.50% known_rej @ 10% with 93.85% correct, 1 misID @ 5%, 0 @ 1%), while hitting
+#   ce=1.0028 and peaking late at ep 105/110 (still climbing!).
+#   Adding Exp 08's flip-TTA/R1-boosting invariance tweaks (random_erasing_value="random" +
+#   random_grayscale_prob=0.05, keeping CJ=0.20 & wd=0.0005 clean) + 20 extra cosine epochs
+#   (130 ep, patience=30) reduces color-shortcut memorization on 551 IDs and sharpens 1%/5% cal.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp14_effv2s_aug_130ep
+reports_dir: reports
+
+model:
+  arch: efficientnet_v2_s
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: false
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_grayscale_prob: 0.05
+  random_erasing_prob: 0.5
+  random_erasing_value: "random"
+
+optim:
+  epochs: 130
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 30
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.5
+
+eval:
+  query_block_size: 64

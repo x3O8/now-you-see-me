@@ -1,0 +1,58 @@
+# CV-3 AutoML Exp 12 — Stage 2 Backbone Upgrade: ResNet-34-IBN-a + GeM + EMA + Flip-TTA (~85 MB ONNX)
+# Hypothesis:
+#   Single-loss tweaks on ResNet-18-IBN-a saturated around 88.3-88.7% mAP (Exp 04/08/09).
+#   Exp 11 (WRT) hit hinge=0.00 by ep 25 (d- only 20.0 vs 25.6), confirming hard mining wins.
+#   Upgrading ResNet-18 -> ResNet-34 (pure 1-variable change from champion Exp 09) doubles
+#   residual depth with ZERO new random projection layers (exact native 512-D output, same IBN-a
+#   in layer1-3, same GeM + BNNeck + flip-TTA), staying ~85.2 MB single-file FP32 ONNX (<95 MB GitHub limit).
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp12_r34_ibn_gem_ema_fliptta
+reports_dir: reports
+
+model:
+  arch: resnet34
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 30
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64

@@ -5,7 +5,22 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import (
+    ConvNeXt_Tiny_Weights,
+    DenseNet121_Weights,
+    EfficientNet_V2_S_Weights,
+    RegNet_Y_1_6GF_Weights,
+    ResNet18_Weights,
+    ResNet34_Weights,
+    ResNet50_Weights,
+    convnext_tiny,
+    densenet121,
+    efficientnet_v2_s,
+    regnet_y_1_6gf,
+    resnet18,
+    resnet34,
+    resnet50,
+)
 
 EMBEDDING_DIM = 512
 EPS = 1e-12
@@ -61,34 +76,147 @@ def _apply_ibn_a(backbone: nn.Module) -> None:
                 block.bn1 = IBN2d(old_bn=block.bn1)
 
 
+class _ProjPoolBackbone(nn.Module):
+    """Wraps a feature extractor + optional act + pool + linear projection to 512-D."""
+
+    def __init__(
+        self,
+        features: nn.Module,
+        in_channels: int,
+        out_dim: int = EMBEDDING_DIM,
+        pooling: str = "avg",
+        relu_before_pool: bool = False,
+    ) -> None:
+        super().__init__()
+        self.features = features
+        self.act: nn.Module = nn.ReLU(inplace=True) if relu_before_pool else nn.Identity()
+        self.pool: nn.Module = GeMPool2d(p=3.0) if pooling == "gem" else nn.AdaptiveAvgPool2d((1, 1))
+        self.proj = nn.Linear(int(in_channels), int(out_dim), bias=False)
+        nn.init.kaiming_normal_(self.proj.weight, mode="fan_out", nonlinearity="linear")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.features(x)
+        x = self.act(x)
+        x = self.pool(x).flatten(1)
+        return self.proj(x)
+
+
+SUPPORTED_ARCHS = (
+    "resnet18",
+    "resnet34",
+    "resnet50",
+    "densenet121",
+    "efficientnet_v2_s",
+    "regnet_y_1_6gf",
+    "convnext_tiny",
+)
+
+
+def _clear_first_stride2(module: nn.Module) -> None:
+    """Set stride=(1,1) on the first Conv2d with stride (2,2) inside a stage."""
+    for m in module.modules():
+        if isinstance(m, nn.Conv2d) and m.stride == (2, 2):
+            m.stride = (1, 1)
+            return
+
+
+def build_resnet_backbone(
+    arch: str = "resnet18",
+    pretrained: bool = True,
+    last_stride: int = 2,
+    pooling: str = "avg",
+    ibn_a: bool = False,
+) -> nn.Module:
+    """Load ImageNet-1K torchvision backbone returning 512-D pooled features.
+
+    Supports resnet18, resnet34 (native 512-D, exact backwards compatibility), and
+    resnet50, densenet121, efficientnet_v2_s, regnet_y_1_6gf (projected to 512-D).
+    """
+    if arch not in SUPPORTED_ARCHS:
+        raise ValueError(f"Unsupported arch: {arch!r} (expected one of {SUPPORTED_ARCHS}).")
+    if last_stride not in (1, 2):
+        raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
+    if pooling not in ("avg", "gem"):
+        raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
+
+    if arch in ("resnet18", "resnet34"):
+        if arch == "resnet34":
+            weights = ResNet34_Weights.IMAGENET1K_V1 if pretrained else None
+            backbone = resnet34(weights=weights)
+        else:
+            weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+            backbone = resnet18(weights=weights)
+        if ibn_a:
+            _apply_ibn_a(backbone)
+        if last_stride == 1:
+            backbone.layer4[0].conv1.stride = (1, 1)
+            if backbone.layer4[0].downsample is not None:
+                backbone.layer4[0].downsample[0].stride = (1, 1)
+        if pooling == "gem":
+            backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
+        backbone.fc = nn.Identity()
+        return backbone
+
+    if arch == "resnet50":
+        weights = ResNet50_Weights.IMAGENET1K_V2 if pretrained else None
+        raw = resnet50(weights=weights)
+        if ibn_a:
+            _apply_ibn_a(raw)
+        if last_stride == 1:
+            raw.layer4[0].conv2.stride = (1, 1)
+            if raw.layer4[0].downsample is not None:
+                raw.layer4[0].downsample[0].stride = (1, 1)
+        features = nn.Sequential(
+            raw.conv1, raw.bn1, raw.relu, raw.maxpool, raw.layer1, raw.layer2, raw.layer3, raw.layer4
+        )
+        return _ProjPoolBackbone(features, in_channels=2048, pooling=pooling, relu_before_pool=False)
+
+    if arch == "densenet121":
+        weights = DenseNet121_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = densenet121(weights=weights)
+        if last_stride == 1:
+            raw.features.transition3.pool = nn.Identity()  # type: ignore[assignment]
+        return _ProjPoolBackbone(raw.features, in_channels=1024, pooling=pooling, relu_before_pool=True)
+
+    if arch == "efficientnet_v2_s":
+        weights = EfficientNet_V2_S_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = efficientnet_v2_s(weights=weights)
+        if last_stride == 1:
+            _clear_first_stride2(raw.features[6])
+        return _ProjPoolBackbone(raw.features, in_channels=1280, pooling=pooling, relu_before_pool=False)
+
+    if arch == "convnext_tiny":
+        weights = ConvNeXt_Tiny_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = convnext_tiny(weights=weights)
+        # Keep ConvNeXt native stride=2 downsampling (8x4 spatial, large 7x7 kernels) and LayerNorm2d.
+        features = nn.Sequential(raw.features, raw.avgpool, raw.classifier[0])
+        return _ProjPoolBackbone(features, in_channels=768, pooling="avg", relu_before_pool=False)
+
+    # regnet_y_1_6gf
+    weights = RegNet_Y_1_6GF_Weights.IMAGENET1K_V2 if pretrained else None
+    raw = regnet_y_1_6gf(weights=weights)
+    if last_stride == 1:
+        for m in raw.trunk_output.block4[0].modules():
+            if isinstance(m, nn.Conv2d) and m.stride == (2, 2):
+                m.stride = (1, 1)
+    features = nn.Sequential(raw.stem, raw.trunk_output)
+    return _ProjPoolBackbone(features, in_channels=888, pooling=pooling, relu_before_pool=False)
+
+
 def build_resnet18_backbone(
     pretrained: bool = True,
     last_stride: int = 2,
     pooling: str = "avg",
     ibn_a: bool = False,
 ) -> nn.Module:
-    """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features).
-
-    Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
-    with zero extra parameters. Setting pooling='gem' replaces avgpool with learnable GeM.
-    Setting ibn_a=True converts layer1-layer3 bn1 into Instance-Batch Norm (IBN-a).
-    """
-    if last_stride not in (1, 2):
-        raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
-    if pooling not in ("avg", "gem"):
-        raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
-    weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
-    backbone = resnet18(weights=weights)
-    if ibn_a:
-        _apply_ibn_a(backbone)
-    if last_stride == 1:
-        backbone.layer4[0].conv1.stride = (1, 1)
-        if backbone.layer4[0].downsample is not None:
-            backbone.layer4[0].downsample[0].stride = (1, 1)
-    if pooling == "gem":
-        backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
-    backbone.fc = nn.Identity()
-    return backbone
+    """Backwards-compatible wrapper loading ResNet-18."""
+    return build_resnet_backbone(
+        arch="resnet18",
+        pretrained=pretrained,
+        last_stride=last_stride,
+        pooling=pooling,
+        ibn_a=ibn_a,
+    )
 
 
 class PartFusionPool(nn.Module):
@@ -188,15 +316,17 @@ class EmbeddingWrapper(nn.Module):
         *,
         bnneck: nn.BatchNorm1d | None = None,
         part_pool: PartFusionPool | None = None,
+        flip_tta: bool = False,
         eps: float = EPS,
     ) -> None:
         super().__init__()
         self.backbone = backbone
         self.part_pool = part_pool
         self.bnneck = bnneck
+        self.flip_tta = bool(flip_tta)
         self.eps = float(eps)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _encode_once(self, x: torch.Tensor) -> torch.Tensor:
         features = self.backbone(x)
         if self.part_pool is not None:
             features = self.part_pool(features)
@@ -204,6 +334,15 @@ class EmbeddingWrapper(nn.Module):
             features = self.bnneck(features)
         norm = torch.linalg.norm(features, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
         return features / norm
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        z = self._encode_once(x)
+        if self.flip_tta:
+            zf = self._encode_once(torch.flip(x, dims=[3]))
+            s = z + zf
+            norm = torch.linalg.norm(s, ord=2, dim=1, keepdim=True).clamp_min(self.eps)
+            return s / norm
+        return z
 
 
 class CosFaceLinear(nn.Module):
@@ -231,6 +370,28 @@ class CosFaceLinear(nn.Module):
             return cosine * self.scale
 
 
+class CenterLoss(nn.Module):
+    """Center loss (Wen et al., ECCV 2016; Luo et al., CVPRW 2019 BoT).
+
+    Computes mean_i ||x_i - c_{y_i}||_2^2 in FP32 so it is safe under AMP.
+    Callers using weight w should multiply center grads by 1/w before stepping
+    the separate SGD center optimizer (zero weight decay), matching reid-strong-baseline.
+    """
+
+    def __init__(self, num_classes: int, feat_dim: int = EMBEDDING_DIM) -> None:
+        super().__init__()
+        self.num_classes = int(num_classes)
+        self.feat_dim = int(feat_dim)
+        self.centers = nn.Parameter(torch.randn(self.num_classes, self.feat_dim) * 0.01)
+
+    def forward(self, x: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            x_f = x.float()
+            c_f = self.centers.float()
+            selected = c_f.index_select(0, labels)
+            return (x_f - selected).pow(2).sum(dim=1).mean()
+
+
 class ReIDTrainModel(nn.Module):
     """Fine-tuning wrapper combining 512-D backbone, optional part fusion, BNNeck, and classifier head."""
 
@@ -238,6 +399,7 @@ class ReIDTrainModel(nn.Module):
         self,
         num_classes: int,
         *,
+        arch: str = "resnet18",
         pretrained: bool = True,
         eps: float = EPS,
         last_stride: int = 2,
@@ -251,6 +413,7 @@ class ReIDTrainModel(nn.Module):
         cosface_margin: float = 0.25,
     ) -> None:
         super().__init__()
+        self.arch = str(arch)
         self.last_stride = int(last_stride)
         self.unfreeze_all = bool(unfreeze_all)
         self.use_bnneck = bool(use_bnneck)
@@ -261,7 +424,8 @@ class ReIDTrainModel(nn.Module):
         if self.classifier_type not in ("linear", "cosface"):
             raise ValueError(f"Unsupported classifier_type: {self.classifier_type!r}")
         if self.part_stripes > 0:
-            raw_bb = build_resnet18_backbone(
+            raw_bb = build_resnet_backbone(
+                arch=self.arch,
                 pretrained=pretrained,
                 last_stride=self.last_stride,
                 pooling="avg",
@@ -282,7 +446,8 @@ class ReIDTrainModel(nn.Module):
                 [nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False) for _ in range(1 + self.part_stripes)]
             )
         else:
-            self.backbone = build_resnet18_backbone(
+            self.backbone = build_resnet_backbone(
+                arch=self.arch,
                 pretrained=pretrained,
                 last_stride=self.last_stride,
                 pooling=self.pooling,
@@ -416,10 +581,11 @@ def batch_hard_triplet_loss(
       - 'cosine_soft': cosine distance with softplus(d+ - d-) (no dead hinges)
       - 'euclidean': Euclidean distance on features with hard hinge margin
       - 'euclidean_soft': Euclidean distance with softplus(d+ - d-) (FastReID/BoT default)
+      - 'euclidean_wrt': Weighted Regularized Triplet (Ye et al., TPAMI 2021 AGW)
     """
     if z.ndim != 2:
         raise ValueError(f"Expected 2-D embedding batch, got shape {tuple(z.shape)}.")
-    if mode not in ("cosine", "cosine_soft", "euclidean", "euclidean_soft"):
+    if mode not in ("cosine", "cosine_soft", "euclidean", "euclidean_soft", "euclidean_wrt"):
         raise ValueError(f"Unsupported triplet mode: {mode!r}")
 
     if mode.startswith("cosine"):
@@ -442,7 +608,14 @@ def batch_hard_triplet_loss(
     hard_pos, hard_pos_idx = pos_dists.max(dim=1)
     hard_neg, hard_neg_idx = neg_dists.min(dim=1)
 
-    if mode.endswith("_soft"):
+    if mode == "euclidean_wrt":
+        pos_w = torch.softmax(pos_dists, dim=1)
+        neg_w = torch.softmax(-neg_dists, dim=1)
+        w_pos = (pos_w * d_mat.masked_fill(~pos, 0.0)).sum(dim=1)
+        w_neg = (neg_w * d_mat.masked_fill(~neg, 0.0)).sum(dim=1)
+        hinge = F.softplus(w_pos - w_neg)
+        active_frac = float((w_pos > w_neg).float().mean().detach().item())
+    elif mode.endswith("_soft"):
         hinge = F.softplus(hard_pos - hard_neg)
         active_frac = float((hard_pos > hard_neg).float().mean().detach().item())
     else:
