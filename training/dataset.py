@@ -324,8 +324,10 @@ def build_train_transform(
     random_crop_padding: int = 10,
     color_jitter: float = 0.0,
     random_erasing_prob: float = 0.0,
+    random_grayscale_prob: float = 0.0,
+    random_erasing_value: str | float = 0.0,
 ):
-    """Build training PIL transform: resize 256x128 -> hflip -> padded crop -> optional jitter/erasing."""
+    """Build training PIL transform: resize 256x128 -> hflip -> padded crop -> optional jitter/grayscale/erasing."""
     import torch
     from torchvision import transforms as T
     from core.preprocess import IMAGENET_MEAN, IMAGENET_STD, IMAGE_HEIGHT, IMAGE_WIDTH
@@ -351,6 +353,8 @@ def build_train_transform(
                 hue=min(0.05, color_jitter * 0.1),
             )
         )
+    if random_grayscale_prob > 0:
+        ops.append(T.RandomGrayscale(p=random_grayscale_prob))
     ops.extend(
         [
             T.ToTensor(),
@@ -358,12 +362,13 @@ def build_train_transform(
         ]
     )
     if random_erasing_prob > 0:
+        er_val = "random" if str(random_erasing_value) == "random" else float(random_erasing_value)
         ops.append(
             T.RandomErasing(
                 p=random_erasing_prob,
                 scale=(0.02, 0.33),
                 ratio=(0.3, 3.3),
-                value=0.0,  # ImageNet mean after normalization
+                value=er_val,
             )
         )
     _ = torch  # ensure torch import check happens eagerly
@@ -378,19 +383,37 @@ class MarketTrainDataset:
         records: list[MarketRecord],
         pid_to_label: dict[int, int],
         transform=None,
+        *,
+        cache_in_ram: bool = False,
     ) -> None:
         self.records = list(records)
         self.pid_to_label = dict(pid_to_label)
         self.transform = transform
+        self._cache: list[Image.Image] | None = None
+        if cache_in_ram:
+            from core.preprocess import IMAGE_HEIGHT, IMAGE_WIDTH
+
+            cached: list[Image.Image] = []
+            for rec in self.records:
+                with Image.open(rec.path) as img:
+                    img.load()
+                    rgb = ImageOps.exif_transpose(img).convert("RGB")
+                if rgb.size != (IMAGE_WIDTH, IMAGE_HEIGHT):
+                    rgb = rgb.resize((IMAGE_WIDTH, IMAGE_HEIGHT), Image.Resampling.BILINEAR)
+                cached.append(rgb)
+            self._cache = cached
 
     def __len__(self) -> int:
         return len(self.records)
 
     def __getitem__(self, idx: int):
         rec = self.records[idx]
-        with Image.open(rec.path) as img:
-            img.load()
-            rgb = ImageOps.exif_transpose(img).convert("RGB")
+        if self._cache is not None:
+            rgb = self._cache[idx].copy()
+        else:
+            with Image.open(rec.path) as img:
+                img.load()
+                rgb = ImageOps.exif_transpose(img).convert("RGB")
         if self.transform is not None:
             tensor = self.transform(rgb)
         else:

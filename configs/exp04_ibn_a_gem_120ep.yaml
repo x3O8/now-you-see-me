@@ -1,0 +1,54 @@
+# CV-3 AutoML Exp 04 — ResNet-18-IBN-a + GeM + Pre-BN Euclidean Soft-Margin Triplet (120 ep)
+# Hypothesis vs Exp 03 (87.10% sel mAP, 95.09% sel R1, 18.77% cal known_rej @ 5% stranger):
+#   1. Convert bn1 in layer1-layer3 to IBN-a (50% InstanceNorm / 50% BatchNorm, preserving
+#      ImageNet pretrained weights, ~0 extra params) for cross-camera illumination/color-cast
+#      invariance — one of the strongest classic CVPR Re-ID upgrades on Market-1501.
+#   2. Extend schedule from 80 -> 120 ep (10 warmup, patience 20) since Exp 03 was still
+#      improving at epoch 80 (ep 69 best 87.10%, ep 80 86.99%, R1 95.38%, d- - d+ widening).
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp04_ibn_a_gem_120ep
+reports_dir: reports
+
+model:
+  arch: resnet18
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 120
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 20
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.0
+
+eval:
+  query_block_size: 64
