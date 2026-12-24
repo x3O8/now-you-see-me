@@ -5,7 +5,20 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.models import ResNet18_Weights, ResNet34_Weights, resnet18, resnet34
+from torchvision.models import (
+    DenseNet121_Weights,
+    EfficientNet_V2_S_Weights,
+    RegNet_Y_1_6GF_Weights,
+    ResNet18_Weights,
+    ResNet34_Weights,
+    ResNet50_Weights,
+    densenet121,
+    efficientnet_v2_s,
+    regnet_y_1_6gf,
+    resnet18,
+    resnet34,
+    resnet50,
+)
 
 EMBEDDING_DIM = 512
 EPS = 1e-12
@@ -61,6 +74,49 @@ def _apply_ibn_a(backbone: nn.Module) -> None:
                 block.bn1 = IBN2d(old_bn=block.bn1)
 
 
+class _ProjPoolBackbone(nn.Module):
+    """Wraps a feature extractor + optional act + pool + linear projection to 512-D."""
+
+    def __init__(
+        self,
+        features: nn.Module,
+        in_channels: int,
+        out_dim: int = EMBEDDING_DIM,
+        pooling: str = "avg",
+        relu_before_pool: bool = False,
+    ) -> None:
+        super().__init__()
+        self.features = features
+        self.act: nn.Module = nn.ReLU(inplace=True) if relu_before_pool else nn.Identity()
+        self.pool: nn.Module = GeMPool2d(p=3.0) if pooling == "gem" else nn.AdaptiveAvgPool2d((1, 1))
+        self.proj = nn.Linear(int(in_channels), int(out_dim), bias=False)
+        nn.init.kaiming_normal_(self.proj.weight, mode="fan_out", nonlinearity="linear")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.features(x)
+        x = self.act(x)
+        x = self.pool(x).flatten(1)
+        return self.proj(x)
+
+
+SUPPORTED_ARCHS = (
+    "resnet18",
+    "resnet34",
+    "resnet50",
+    "densenet121",
+    "efficientnet_v2_s",
+    "regnet_y_1_6gf",
+)
+
+
+def _clear_first_stride2(module: nn.Module) -> None:
+    """Set stride=(1,1) on the first Conv2d with stride (2,2) inside a stage."""
+    for m in module.modules():
+        if isinstance(m, nn.Conv2d) and m.stride == (2, 2):
+            m.stride = (1, 1)
+            return
+
+
 def build_resnet_backbone(
     arch: str = "resnet18",
     pretrained: bool = True,
@@ -68,34 +124,73 @@ def build_resnet_backbone(
     pooling: str = "avg",
     ibn_a: bool = False,
 ) -> nn.Module:
-    """Load torchvision ResNet-18 or ResNet-34 with fc replaced by Identity (512 pooled features).
+    """Load ImageNet-1K torchvision backbone returning 512-D pooled features.
 
-    Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
-    with zero extra parameters. Setting pooling='gem' replaces avgpool with learnable GeM.
-    Setting ibn_a=True converts layer1-layer3 bn1 into Instance-Batch Norm (IBN-a).
+    Supports resnet18, resnet34 (native 512-D, exact backwards compatibility), and
+    resnet50, densenet121, efficientnet_v2_s, regnet_y_1_6gf (projected to 512-D).
     """
-    if arch not in ("resnet18", "resnet34"):
-        raise ValueError(f"Unsupported arch: {arch!r} (expected 'resnet18' or 'resnet34').")
+    if arch not in SUPPORTED_ARCHS:
+        raise ValueError(f"Unsupported arch: {arch!r} (expected one of {SUPPORTED_ARCHS}).")
     if last_stride not in (1, 2):
         raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
     if pooling not in ("avg", "gem"):
         raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
-    if arch == "resnet34":
-        weights = ResNet34_Weights.IMAGENET1K_V1 if pretrained else None
-        backbone = resnet34(weights=weights)
-    else:
-        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
-        backbone = resnet18(weights=weights)
-    if ibn_a:
-        _apply_ibn_a(backbone)
+
+    if arch in ("resnet18", "resnet34"):
+        if arch == "resnet34":
+            weights = ResNet34_Weights.IMAGENET1K_V1 if pretrained else None
+            backbone = resnet34(weights=weights)
+        else:
+            weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+            backbone = resnet18(weights=weights)
+        if ibn_a:
+            _apply_ibn_a(backbone)
+        if last_stride == 1:
+            backbone.layer4[0].conv1.stride = (1, 1)
+            if backbone.layer4[0].downsample is not None:
+                backbone.layer4[0].downsample[0].stride = (1, 1)
+        if pooling == "gem":
+            backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
+        backbone.fc = nn.Identity()
+        return backbone
+
+    if arch == "resnet50":
+        weights = ResNet50_Weights.IMAGENET1K_V2 if pretrained else None
+        raw = resnet50(weights=weights)
+        if ibn_a:
+            _apply_ibn_a(raw)
+        if last_stride == 1:
+            raw.layer4[0].conv2.stride = (1, 1)
+            if raw.layer4[0].downsample is not None:
+                raw.layer4[0].downsample[0].stride = (1, 1)
+        features = nn.Sequential(
+            raw.conv1, raw.bn1, raw.relu, raw.maxpool, raw.layer1, raw.layer2, raw.layer3, raw.layer4
+        )
+        return _ProjPoolBackbone(features, in_channels=2048, pooling=pooling, relu_before_pool=False)
+
+    if arch == "densenet121":
+        weights = DenseNet121_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = densenet121(weights=weights)
+        if last_stride == 1:
+            raw.features.transition3.pool = nn.Identity()  # type: ignore[assignment]
+        return _ProjPoolBackbone(raw.features, in_channels=1024, pooling=pooling, relu_before_pool=True)
+
+    if arch == "efficientnet_v2_s":
+        weights = EfficientNet_V2_S_Weights.IMAGENET1K_V1 if pretrained else None
+        raw = efficientnet_v2_s(weights=weights)
+        if last_stride == 1:
+            _clear_first_stride2(raw.features[6])
+        return _ProjPoolBackbone(raw.features, in_channels=1280, pooling=pooling, relu_before_pool=False)
+
+    # regnet_y_1_6gf
+    weights = RegNet_Y_1_6GF_Weights.IMAGENET1K_V2 if pretrained else None
+    raw = regnet_y_1_6gf(weights=weights)
     if last_stride == 1:
-        backbone.layer4[0].conv1.stride = (1, 1)
-        if backbone.layer4[0].downsample is not None:
-            backbone.layer4[0].downsample[0].stride = (1, 1)
-    if pooling == "gem":
-        backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
-    backbone.fc = nn.Identity()
-    return backbone
+        for m in raw.trunk_output.block4[0].modules():
+            if isinstance(m, nn.Conv2d) and m.stride == (2, 2):
+                m.stride = (1, 1)
+    features = nn.Sequential(raw.stem, raw.trunk_output)
+    return _ProjPoolBackbone(features, in_channels=888, pooling=pooling, relu_before_pool=False)
 
 
 def build_resnet18_backbone(

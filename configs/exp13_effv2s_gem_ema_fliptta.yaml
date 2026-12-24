@@ -1,0 +1,58 @@
+# CV-3 AutoML Exp 13 — Stage 2 Modern Backbone: EfficientNetV2-S (84.2% IN-1K, ~83 MB ONNX)
+# Hypothesis:
+#   ResNet-34-IBN-a (exp12) widened d--d+ from 8.0 -> 10.1 and slashed cal known_rej to
+#   15.86% @ 5% / 9.39% @ 10% (89.97% correct!), while hitting ce=1.0002 (memorizing 551 IDs).
+#   EfficientNetV2-S (ImageNet-1K 84.2% top-1 vs 69.8% ResNet-18, Fused-MBConv + SE + SiLU)
+#   brings far stronger pretrained visual representations while staying ~83.3 MB single-file
+#   FP32 ONNX (<95 MB GitHub limit), keeping exact [B,3,256,128]->[B,512] contract + flip-TTA.
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp13_effv2s_gem_ema_fliptta
+reports_dir: reports
+
+model:
+  arch: efficientnet_v2_s
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: false
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_erasing_prob: 0.5
+
+optim:
+  epochs: 110
+  warmup_epochs: 10
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 25
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 2.5
+
+eval:
+  query_block_size: 64
