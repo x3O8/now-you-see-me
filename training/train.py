@@ -643,43 +643,53 @@ def main(argv: list[str] | None = None) -> int:
 
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     kd_cfg = cfg.get("kd") or {}
-    kd_teacher: ReIDTrainModel | None = None
-    kd_info: dict[str, Any] | None = None
+    kd_teachers: list[ReIDTrainModel] = []
+    kd_infos: list[dict[str, Any]] = []
     kd_temp = float(kd_cfg.get("temperature", 4.0))
     kd_alpha_kl = float(kd_cfg.get("alpha_kl", 0.0))
     kd_beta_rkd = float(kd_cfg.get("beta_rkd", 0.0))
-    if kd_cfg.get("teacher_arch") and not args.resume:
-        kd_teacher, kd_info = _train_kd_teacher(
-            kd_cfg,
-            dataset=dataset,
-            fit_records=fit_records,
-            num_classes=len(sorted_fit_pids),
-            sel_queries=sel_queries,
-            sel_gallery=sel_gallery,
-            device=device,
-            use_amp=use_amp,
-            p=p,
-            k=k,
-            passes_per_epoch=passes_per_epoch,
-            seed=seed,
-            num_workers=num_workers,
-            block_size=block_size,
-            label_smoothing=label_smoothing,
-            triplet_margin=margin,
-            triplet_weight=triplet_weight,
-            triplet_mode=triplet_mode,
-        )
+    teacher_specs: list[dict[str, Any]] = []
+    if kd_cfg.get("teachers"):
+        teacher_specs = list(kd_cfg["teachers"])
+    elif kd_cfg.get("teacher_arch"):
+        teacher_specs = [kd_cfg]
+    if teacher_specs and not args.resume:
+        for t_idx, t_spec in enumerate(teacher_specs):
+            t_mod, t_inf = _train_kd_teacher(
+                t_spec,
+                dataset=dataset,
+                fit_records=fit_records,
+                num_classes=len(sorted_fit_pids),
+                sel_queries=sel_queries,
+                sel_gallery=sel_gallery,
+                device=device,
+                use_amp=use_amp,
+                p=p,
+                k=k,
+                passes_per_epoch=passes_per_epoch,
+                seed=seed + 100 * (t_idx + 1),
+                num_workers=num_workers,
+                block_size=block_size,
+                label_smoothing=label_smoothing,
+                triplet_margin=margin,
+                triplet_weight=triplet_weight,
+                triplet_mode=triplet_mode,
+            )
+            kd_teachers.append(t_mod)
+            kd_infos.append(t_inf)
         # Re-seed and rebuild sampler so student sees clean reproducible batches.
         seed_everything(seed)
         sampler = PKBatchSampler(
             fit_records, p=p, k=k, seed=seed, passes_per_epoch=passes_per_epoch
         )
+    kd_info: Any = kd_infos if len(kd_infos) > 1 else (kd_infos[0] if kd_infos else None)
+    kd_names = "+".join(str(s["teacher_arch"]) for s in teacher_specs) or "off"
 
     print(
         f"Training on device={device} amp={use_amp} arch={arch} last_stride={last_stride} "
         f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
         f"aux_w={aux_loss_weight} ctr_w={center_loss_weight} cls={classifier_type} ema={ema_decay} "
-        f"kd={kd_cfg.get('teacher_arch') or 'off'}(kl={kd_alpha_kl},rkd={kd_beta_rkd},T={kd_temp}) "
+        f"kd={kd_names}(kl={kd_alpha_kl},rkd={kd_beta_rkd},T={kd_temp}) "
         f"gray={random_grayscale_prob} er_val={random_erasing_value} "
         f"triplet_mode={triplet_mode} unfreeze_all={unfreeze_all} cache_ram={cache_in_ram} "
         f"workers={num_workers} p={p} k={k} passes={passes_per_epoch} | "
@@ -849,25 +859,35 @@ def main(argv: list[str] | None = None) -> int:
                 ctr_val = float(ctr_loss.detach().item())
             kl_val = 0.0
             rkd_val = 0.0
-            if kd_teacher is not None and (kd_alpha_kl > 0.0 or kd_beta_rkd > 0.0):
-                with torch.no_grad(), torch.amp.autocast(device_type=device.type, enabled=use_amp):
-                    t_logits, _, t_raw = kd_teacher(images, return_raw=True)
-                if kd_alpha_kl > 0.0:
+            if kd_teachers and (kd_alpha_kl > 0.0 or kd_beta_rkd > 0.0):
+                t_probs_sum: torch.Tensor | None = None
+                t_sim_sum: torch.Tensor | None = None
+                n_t = float(len(kd_teachers))
+                for t_mod in kd_teachers:
+                    with torch.no_grad(), torch.amp.autocast(device_type=device.type, enabled=use_amp):
+                        t_logits, _, t_raw = t_mod(images, return_raw=True)
+                    if kd_alpha_kl > 0.0:
+                        tp = F.softmax(t_logits.float() / kd_temp, dim=1)
+                        t_probs_sum = tp if t_probs_sum is None else (t_probs_sum + tp)
+                    if kd_beta_rkd > 0.0:
+                        t_u = F.normalize(t_raw.float(), p=2, dim=1, eps=1e-12)
+                        ts = t_u @ t_u.T
+                        t_sim_sum = ts if t_sim_sum is None else (t_sim_sum + ts)
+                if kd_alpha_kl > 0.0 and t_probs_sum is not None:
                     kl_loss = (
                         F.kl_div(
                             F.log_softmax(logits.float() / kd_temp, dim=1),
-                            F.softmax(t_logits.float() / kd_temp, dim=1),
+                            t_probs_sum / n_t,
                             reduction="batchmean",
                         )
                         * (kd_temp * kd_temp)
                     )
                     total_loss = total_loss + kd_alpha_kl * kl_loss
                     kl_val = float(kl_loss.detach().item())
-                if kd_beta_rkd > 0.0:
+                if kd_beta_rkd > 0.0 and t_sim_sum is not None:
                     # Rotation-invariant relational similarity alignment on pre-BN unit vectors (no double BN update).
                     s_u = z.float()
-                    t_u = F.normalize(t_raw.float(), p=2, dim=1, eps=1e-12)
-                    rkd_loss = F.smooth_l1_loss(s_u @ s_u.T, t_u @ t_u.T, beta=0.1) * 10.0
+                    rkd_loss = F.smooth_l1_loss(s_u @ s_u.T, t_sim_sum / n_t, beta=0.1) * 10.0
                     total_loss = total_loss + kd_beta_rkd * rkd_loss
                     rkd_val = float(rkd_loss.detach().item())
 
@@ -959,8 +979,8 @@ def main(argv: list[str] | None = None) -> int:
             "ce_loss": round(ce_sum / updates, 5),
             "triplet_loss": round(tri_sum / updates, 5),
             "center_loss": round(ctr_sum / updates, 5) if center_criterion is not None else None,
-            "kd_kl_loss": round(kl_sum / updates, 5) if kd_teacher is not None else None,
-            "kd_rkd_loss": round(rkd_sum / updates, 5) if kd_teacher is not None else None,
+            "kd_kl_loss": round(kl_sum / updates, 5) if kd_teachers else None,
+            "kd_rkd_loss": round(rkd_sum / updates, 5) if kd_teachers else None,
             "total_loss": round(tot_sum / updates, 5),
             "active_hinge_fraction": round(hinge_sum / updates, 4),
             "mean_hard_pos": round(hpos_sum / updates, 4),
@@ -983,7 +1003,7 @@ def main(argv: list[str] | None = None) -> int:
 
         ema_str = f" ema={ema_map:.4f}/{ema_r1:.4f}" if ema_metrics is not None else ""
         ctr_str = f" ctr={row['center_loss']:.1f}" if center_criterion is not None else ""
-        kd_str = f" kd={row['kd_kl_loss']:.3f}/{row['kd_rkd_loss']:.3f}" if kd_teacher is not None else ""
+        kd_str = f" kd={row['kd_kl_loss']:.3f}/{row['kd_rkd_loss']:.3f}" if kd_teachers else ""
         print(
             f"Ep {epoch:02d}/{epochs} | ce={row['ce_loss']:.4f} tri={row['triplet_loss']:.4f}{ctr_str}{kd_str} "
             f"hinge={row['active_hinge_fraction']:.2f} d+={row['mean_hard_pos']:.3f} "

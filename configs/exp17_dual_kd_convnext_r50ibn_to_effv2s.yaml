@@ -1,0 +1,94 @@
+# CV-3 AutoML Exp 17 — Dual-Teacher Ensemble Online KD: (ConvNeXt-Tiny + ResNet-50-IBN-a) -> EfficientNetV2-S
+# Hypothesis:
+#   Exp 16 proved cross-architecture online KD from ConvNeXt-Tiny (89.14% teacher!) drove our
+#   83.38 MB EfficientNetV2-S student to NEW ALL-TIME RECORDS:
+#     - 90.71% single / 90.78% flip-TTA mAP (+1.57 pts above teacher, +33.19 vs Run 1!)
+#     - 97.11% Rank-1, d-/d+ jumped 1.32x -> 1.82x!
+#     - Cal 1% known_rej slashed 23.62% -> 14.24% (85.11% correct!)
+#     - Cal 5% known_rej slashed  9.06% ->  7.44% (91.59% correct!)
+#   Upgrading to a 2-family ENSEMBLE teacher adds ResNet-50-IBN-a (IMAGENET1K_V2, IBN-a
+#   illumination invariance, last_stride=1, GeM) alongside ConvNeXt-Tiny (7x7 depthwise,
+#   LayerNorm, GELU, stride=2). Student matches the AVERAGED teacher probability distribution
+#   (KL, T=4, alpha=0.5) and AVERAGED relational cosine similarity matrix (Smooth-L1, beta=2.0).
+#   Exported student stays the EXACT 83.38 MB [B,3,256,128]->[B,512] FP32 ONNX graph (146 ms 2t).
+seed: 42
+data_root: private/market
+splits_dir: splits
+out_dir: checkpoints/exp17_dual_kd_convnext_r50ibn_to_effv2s
+reports_dir: reports
+
+model:
+  arch: efficientnet_v2_s
+  embedding_dim: 512
+  weights: IMAGENET1K_V1
+  last_stride: 1
+  use_bnneck: true
+  pooling: gem
+  ibn_a: false
+  part_stripes: 0
+  classifier_type: linear
+  flip_tta: true
+
+sampler:
+  p: 16
+  k: 4
+  passes_per_epoch: 4
+
+augment:
+  horizontal_flip_prob: 0.5
+  random_crop_padding: 10
+  color_jitter: 0.2
+  random_grayscale_prob: 0.05
+  random_erasing_prob: 0.5
+  random_erasing_value: "random"
+
+kd:
+  temperature: 4.0
+  alpha_kl: 0.5
+  beta_rkd: 2.0
+  teachers:
+    - teacher_arch: convnext_tiny
+      teacher_epochs: 50
+      teacher_warmup_epochs: 6
+      teacher_lr: 0.0002
+      teacher_weight_decay: 0.001
+      teacher_pooling: avg
+      teacher_ibn_a: false
+      teacher_last_stride: 2
+      teacher_ema_decay: 0.998
+      teacher_early_stop_patience: 25
+      teacher_seed: 142
+    - teacher_arch: resnet50
+      teacher_epochs: 60
+      teacher_warmup_epochs: 8
+      teacher_lr: 0.0003
+      teacher_weight_decay: 0.0005
+      teacher_pooling: gem
+      teacher_ibn_a: true
+      teacher_last_stride: 1
+      teacher_ema_decay: 0.998
+      teacher_early_stop_patience: 25
+      teacher_seed: 242
+
+optim:
+  epochs: 95
+  warmup_epochs: 8
+  backbone_lr: 0.0003
+  head_lr: 0.0003
+  weight_decay: 0.0005
+  min_lr_ratio: 0.01
+  label_smoothing: 0.1
+  triplet_margin: 0.3
+  triplet_weight: 1.0
+  triplet_mode: euclidean_soft
+  ema_decay: 0.998
+  unfreeze_all: true
+  unfreeze_layer3_after_epoch: 0
+  early_stop_patience: 35
+  use_amp: true
+  num_workers: 4
+  cache_in_ram: true
+  max_epoch_budget_hours: 3.5
+
+eval:
+  query_block_size: 64
