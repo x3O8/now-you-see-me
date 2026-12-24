@@ -30,7 +30,7 @@ from core.preprocess import (
 )
 from core.similarity import cosine_distance_matrix
 from training.dataset import inventory_directory, resolve_market_root
-from training.model import EmbeddingWrapper, build_resnet18_backbone
+from training.model import EmbeddingWrapper, build_resnet18_backbone, build_resnet_backbone
 from training.split import load_pid_list, verify_splits
 
 
@@ -162,6 +162,7 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
         ckpt = torch.load(best_ckpt, map_location="cpu", weights_only=False)
         if ckpt.get("splits_manifest_digest") != split_digest:
             raise ValueError("Best checkpoint split digest mismatch. Re-train before export.")
+        arch = str(ckpt.get("arch", "resnet18"))
         last_stride = int(ckpt.get("last_stride", 2))
         use_bnneck = bool(ckpt.get("use_bnneck", False))
         pooling = str(ckpt.get("pooling", "avg"))
@@ -172,7 +173,8 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
         if part_stripes > 0:
             from training.model import PartFusionPool, ResNet18FmapWrapper
 
-            raw_bb = build_resnet18_backbone(
+            raw_bb = build_resnet_backbone(
+                arch=arch,
                 pretrained=False,
                 last_stride=last_stride,
                 pooling="avg",
@@ -185,7 +187,8 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
                 raise ValueError("Checkpoint has part_stripes>0 but missing part_pool_state.")
             part_pool.load_state_dict(part_pool_state)
         else:
-            backbone = build_resnet18_backbone(
+            backbone = build_resnet_backbone(
+                arch=arch,
                 pretrained=False,
                 last_stride=last_stride,
                 pooling=pooling,
@@ -201,10 +204,11 @@ def _load_wrapper(model_name: str, best_ckpt: Path | None, split_digest: str) ->
             bnneck.load_state_dict(bnneck_state)
         return EmbeddingWrapper(backbone, bnneck=bnneck, part_pool=part_pool, flip_tta=flip_tta), {
             "source": (
-                f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} BoT (pooling={pooling}, parts={part_stripes}, flip_tta={flip_tta}, BNNeck + metric loss)"
+                f"fine-tuned {arch}{'-ibn-a' if ibn_a else ''} BoT (pooling={pooling}, parts={part_stripes}, flip_tta={flip_tta}, BNNeck + metric loss)"
                 if use_bnneck
-                else f"fine-tuned resnet18{'-ibn-a' if ibn_a else ''} (pooling={pooling}, parts={part_stripes}, flip_tta={flip_tta}, CE + batch-hard triplet)"
+                else f"fine-tuned {arch}{'-ibn-a' if ibn_a else ''} (pooling={pooling}, parts={part_stripes}, flip_tta={flip_tta}, CE + batch-hard triplet)"
             ),
+            "arch": arch,
             "last_stride": last_stride,
             "use_bnneck": use_bnneck,
             "pooling": pooling,

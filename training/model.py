@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import ResNet18_Weights, ResNet34_Weights, resnet18, resnet34
 
 EMBEDDING_DIM = 512
 EPS = 1e-12
@@ -61,24 +61,31 @@ def _apply_ibn_a(backbone: nn.Module) -> None:
                 block.bn1 = IBN2d(old_bn=block.bn1)
 
 
-def build_resnet18_backbone(
+def build_resnet_backbone(
+    arch: str = "resnet18",
     pretrained: bool = True,
     last_stride: int = 2,
     pooling: str = "avg",
     ibn_a: bool = False,
 ) -> nn.Module:
-    """Load torchvision ResNet-18 with fc replaced by Identity (512 pooled features).
+    """Load torchvision ResNet-18 or ResNet-34 with fc replaced by Identity (512 pooled features).
 
     Setting last_stride=1 preserves a 16x8 spatial feature map in layer4 (from 256x128 input)
     with zero extra parameters. Setting pooling='gem' replaces avgpool with learnable GeM.
     Setting ibn_a=True converts layer1-layer3 bn1 into Instance-Batch Norm (IBN-a).
     """
+    if arch not in ("resnet18", "resnet34"):
+        raise ValueError(f"Unsupported arch: {arch!r} (expected 'resnet18' or 'resnet34').")
     if last_stride not in (1, 2):
         raise ValueError(f"last_stride must be 1 or 2, got {last_stride}.")
     if pooling not in ("avg", "gem"):
         raise ValueError(f"pooling must be 'avg' or 'gem', got {pooling!r}.")
-    weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
-    backbone = resnet18(weights=weights)
+    if arch == "resnet34":
+        weights = ResNet34_Weights.IMAGENET1K_V1 if pretrained else None
+        backbone = resnet34(weights=weights)
+    else:
+        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        backbone = resnet18(weights=weights)
     if ibn_a:
         _apply_ibn_a(backbone)
     if last_stride == 1:
@@ -89,6 +96,22 @@ def build_resnet18_backbone(
         backbone.avgpool = GeMPool2d(p=3.0)  # type: ignore[assignment]
     backbone.fc = nn.Identity()
     return backbone
+
+
+def build_resnet18_backbone(
+    pretrained: bool = True,
+    last_stride: int = 2,
+    pooling: str = "avg",
+    ibn_a: bool = False,
+) -> nn.Module:
+    """Backwards-compatible wrapper loading ResNet-18."""
+    return build_resnet_backbone(
+        arch="resnet18",
+        pretrained=pretrained,
+        last_stride=last_stride,
+        pooling=pooling,
+        ibn_a=ibn_a,
+    )
 
 
 class PartFusionPool(nn.Module):
@@ -271,6 +294,7 @@ class ReIDTrainModel(nn.Module):
         self,
         num_classes: int,
         *,
+        arch: str = "resnet18",
         pretrained: bool = True,
         eps: float = EPS,
         last_stride: int = 2,
@@ -284,6 +308,7 @@ class ReIDTrainModel(nn.Module):
         cosface_margin: float = 0.25,
     ) -> None:
         super().__init__()
+        self.arch = str(arch)
         self.last_stride = int(last_stride)
         self.unfreeze_all = bool(unfreeze_all)
         self.use_bnneck = bool(use_bnneck)
@@ -294,7 +319,8 @@ class ReIDTrainModel(nn.Module):
         if self.classifier_type not in ("linear", "cosface"):
             raise ValueError(f"Unsupported classifier_type: {self.classifier_type!r}")
         if self.part_stripes > 0:
-            raw_bb = build_resnet18_backbone(
+            raw_bb = build_resnet_backbone(
+                arch=self.arch,
                 pretrained=pretrained,
                 last_stride=self.last_stride,
                 pooling="avg",
@@ -315,7 +341,8 @@ class ReIDTrainModel(nn.Module):
                 [nn.Linear(EMBEDDING_DIM, int(num_classes), bias=False) for _ in range(1 + self.part_stripes)]
             )
         else:
-            self.backbone = build_resnet18_backbone(
+            self.backbone = build_resnet_backbone(
+                arch=self.arch,
                 pretrained=pretrained,
                 last_stride=self.last_stride,
                 pooling=self.pooling,

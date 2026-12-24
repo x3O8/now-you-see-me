@@ -381,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     p = int(args.p if args.p is not None else cfg["sampler"]["p"])
     k = int(args.k if args.k is not None else cfg["sampler"]["k"])
     passes_per_epoch = int(cfg["sampler"].get("passes_per_epoch", 1))
+    arch = str(cfg.get("model", {}).get("arch", "resnet18"))
     last_stride = int(cfg.get("model", {}).get("last_stride", 2))
     use_bnneck = bool(cfg.get("model", {}).get("use_bnneck", False))
     pooling = str(cfg.get("model", {}).get("pooling", "avg"))
@@ -480,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     print(
-        f"Training on device={device} amp={use_amp} last_stride={last_stride} "
+        f"Training on device={device} amp={use_amp} arch={arch} last_stride={last_stride} "
         f"bnneck={use_bnneck} pooling={pooling} ibn_a={ibn_a} parts={part_stripes} "
         f"aux_w={aux_loss_weight} ctr_w={center_loss_weight} cls={classifier_type} ema={ema_decay} "
         f"gray={random_grayscale_prob} er_val={random_erasing_value} "
@@ -492,6 +493,7 @@ def main(argv: list[str] | None = None) -> int:
 
     model = ReIDTrainModel(
         num_classes=len(sorted_fit_pids),
+        arch=arch,
         pretrained=True,
         last_stride=last_stride,
         use_bnneck=use_bnneck,
@@ -778,6 +780,7 @@ def main(argv: list[str] | None = None) -> int:
                     "splits_manifest_digest": split_digest,
                     "selection_map": cur_map,
                     "selection_rank1": chosen_r1,
+                    "arch": arch,
                     "last_stride": last_stride,
                     "use_bnneck": use_bnneck,
                     "pooling": pooling,
@@ -808,6 +811,7 @@ def main(argv: list[str] | None = None) -> int:
         torch.save(
             {
                 "epoch": epoch,
+                "arch": arch,
                 "last_stride": last_stride,
                 "use_bnneck": use_bnneck,
                 "pooling": pooling,
@@ -856,6 +860,7 @@ def main(argv: list[str] | None = None) -> int:
             "device": str(device),
             "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
             "use_amp": use_amp,
+            "arch": arch,
             "pooling": pooling,
             "ibn_a": ibn_a,
             "part_stripes": part_stripes,
