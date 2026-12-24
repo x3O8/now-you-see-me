@@ -644,6 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     sel_queries, sel_gallery, sel_audit = build_selection_queries_and_gallery(sel_records)
     kd_cfg = cfg.get("kd") or {}
     kd_teachers: list[ReIDTrainModel] = []
+    kd_weights: list[float] = []
     kd_infos: list[dict[str, Any]] = []
     kd_temp = float(kd_cfg.get("temperature", 4.0))
     kd_alpha_kl = float(kd_cfg.get("alpha_kl", 0.0))
@@ -655,6 +656,9 @@ def main(argv: list[str] | None = None) -> int:
         teacher_specs = [kd_cfg]
     if teacher_specs and not args.resume:
         for t_idx, t_spec in enumerate(teacher_specs):
+            t_w = float(t_spec.get("weight", 1.0))
+            if t_w <= 0.0:
+                raise ValueError(f"KD teacher weight must be > 0, got {t_w} for {t_spec.get('teacher_arch')}.")
             t_mod, t_inf = _train_kd_teacher(
                 t_spec,
                 dataset=dataset,
@@ -676,14 +680,19 @@ def main(argv: list[str] | None = None) -> int:
                 triplet_mode=triplet_mode,
             )
             kd_teachers.append(t_mod)
+            kd_weights.append(t_w)
+            t_inf["weight"] = t_w
             kd_infos.append(t_inf)
         # Re-seed and rebuild sampler so student sees clean reproducible batches.
         seed_everything(seed)
         sampler = PKBatchSampler(
             fit_records, p=p, k=k, seed=seed, passes_per_epoch=passes_per_epoch
         )
+    kd_w_sum = sum(kd_weights) if kd_weights else 1.0
     kd_info: Any = kd_infos if len(kd_infos) > 1 else (kd_infos[0] if kd_infos else None)
-    kd_names = "+".join(str(s["teacher_arch"]) for s in teacher_specs) or "off"
+    kd_names = "+".join(
+        f"{s['teacher_arch']}:{float(s.get('weight', 1.0)):g}" for s in teacher_specs
+    ) or "off"
 
     print(
         f"Training on device={device} amp={use_amp} arch={arch} last_stride={last_stride} "
@@ -862,22 +871,22 @@ def main(argv: list[str] | None = None) -> int:
             if kd_teachers and (kd_alpha_kl > 0.0 or kd_beta_rkd > 0.0):
                 t_probs_sum: torch.Tensor | None = None
                 t_sim_sum: torch.Tensor | None = None
-                n_t = float(len(kd_teachers))
-                for t_mod in kd_teachers:
+                for t_mod, t_w in zip(kd_teachers, kd_weights):
+                    norm_w = t_w / kd_w_sum
                     with torch.no_grad(), torch.amp.autocast(device_type=device.type, enabled=use_amp):
                         t_logits, _, t_raw = t_mod(images, return_raw=True)
                     if kd_alpha_kl > 0.0:
-                        tp = F.softmax(t_logits.float() / kd_temp, dim=1)
+                        tp = F.softmax(t_logits.float() / kd_temp, dim=1) * norm_w
                         t_probs_sum = tp if t_probs_sum is None else (t_probs_sum + tp)
                     if kd_beta_rkd > 0.0:
                         t_u = F.normalize(t_raw.float(), p=2, dim=1, eps=1e-12)
-                        ts = t_u @ t_u.T
+                        ts = (t_u @ t_u.T) * norm_w
                         t_sim_sum = ts if t_sim_sum is None else (t_sim_sum + ts)
                 if kd_alpha_kl > 0.0 and t_probs_sum is not None:
                     kl_loss = (
                         F.kl_div(
                             F.log_softmax(logits.float() / kd_temp, dim=1),
-                            t_probs_sum / n_t,
+                            t_probs_sum,
                             reduction="batchmean",
                         )
                         * (kd_temp * kd_temp)
@@ -887,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
                 if kd_beta_rkd > 0.0 and t_sim_sum is not None:
                     # Rotation-invariant relational similarity alignment on pre-BN unit vectors (no double BN update).
                     s_u = z.float()
-                    rkd_loss = F.smooth_l1_loss(s_u @ s_u.T, t_sim_sum / n_t, beta=0.1) * 10.0
+                    rkd_loss = F.smooth_l1_loss(s_u @ s_u.T, t_sim_sum, beta=0.1) * 10.0
                     total_loss = total_loss + kd_beta_rkd * rkd_loss
                     rkd_val = float(rkd_loss.detach().item())
 
