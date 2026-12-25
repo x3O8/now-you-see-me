@@ -5,7 +5,7 @@
   "machine_shape": "NvidiaTeslaT4",
   "gpu_budget_hours": 25.0,
   "max_iterations": null,
-  "total_gpu_seconds_used": 75600.3,
+  "total_gpu_seconds_used": 88531.3,
   "poll_interval_minutes": 15,
   "sealed_official_test": true,
   "gcs_download_note": "storage.googleapis.com is unreachable from this remote VM proxy; metrics/JSON are read via stdout markers in kaggle.log from www.kaggle.com/api/v1/kernels/output. Binary release/best.onnx must be downloaded from Kaggle UI or pushed directly from Kaggle on the final run.",
@@ -30,10 +30,11 @@
     "config": "configs/exp17_dual_kd_convnext_r50ibn_to_effv2s.yaml",
     "seed": 42,
     "started_at_utc": "2026-12-24T19:47:05Z",
-    "status": "queued",
+    "status": "complete",
     "hypothesis": "ONE FINAL SEALED EVALUATION RUN of AutoML champion exp17_dual_kd_convnext_r50ibn_to_effv2s (91.93% sel mAP, 97.98% R1, exact 83.38 MB EffV2-S ONNX). Runs export, independent calibration, official sealed Market-1501 final eval, 5 failure panels, 200-iter CPU thread sweep benchmark, and safe/private zip packaging.",
     "run_final": true,
-    "commit_sha": "b924436"
+    "commit_sha": "b924436",
+    "completed_detected_utc": "2026-12-25T00:15:50Z"
   },
   "best_run": {
     "run_id": "exp17_dual_kd_convnext_r50ibn_to_effv2s",
@@ -848,6 +849,154 @@
       "onnx_sha256_prefix": "61dbd5bbb2a8f9b9",
       "commit_sha": "705d32a",
       "diagnosis": "Strong independent replication confirming multi-teacher KD hits ~91.8-91.9% mAP! EMA @ ep 74/75 achieved 91.76% single / 91.82% flip mAP (+3.36 pts above its own EffV2-S teacher!), 97.69% R1, and ALL-TIME LOW 10% budget known_rej (3.56%, 11/309!). At 5% budget, tied exp17 on known_rej (7.44%) with slightly lower correct_id (91.26% vs 91.91%) and higher misID (1.29% vs 0.65%). exp17 wins strictly on selection_map (91.93% vs 91.76%), R1 (97.98% vs 97.69%), and 5% cal tie-breaks while taking 0.86h less. With 4.00h remaining in the 25.00h budget, triggering the ONE final sealed evaluation run of winner exp17 (estimated ~3.25h, finishing ~24.25h / 25.00h)."
+    },
+    {
+      "run_id": "final_sealed_exp17_dual_kd_convnext_r50ibn_to_effv2s",
+      "kernel_version": 18,
+      "config": "configs/exp17_dual_kd_convnext_r50ibn_to_effv2s.yaml",
+      "seed": 42,
+      "status": "complete",
+      "run_final": true,
+      "started_at_utc": "2026-12-24T19:47:05Z",
+      "frozen_at_utc": "2026-12-24T23:22:36.582625+00:00",
+      "completed_detected_utc": "2026-12-25T00:15:50Z",
+      "teachers": [
+        {
+          "teacher_arch": "convnext_tiny",
+          "best_epoch": 32,
+          "best_selection_map": 0.8923,
+          "best_selection_rank1": 0.9624,
+          "train_seconds": 1985.6
+        },
+        {
+          "teacher_arch": "resnet50",
+          "ibn_a": true,
+          "best_epoch": 54,
+          "best_selection_map": 0.8695,
+          "best_selection_rank1": 0.9595,
+          "train_seconds": 2745.0
+        }
+      ],
+      "teacher_train_seconds_total": 4730.6,
+      "train_seconds": 7771.0,
+      "estimated_gpu_seconds": 12931.0,
+      "estimated_wall_seconds": 15700.0,
+      "epochs_completed": 95,
+      "best_epoch": 70,
+      "best_source": "raw",
+      "early_stopped": false,
+      "best_selection_map": 0.9181850539281026,
+      "best_selection_rank1": 0.96532,
+      "flip_tta_diag_map": 0.9185,
+      "flip_tta_diag_rank1": 0.9653,
+      "peak_vram_mb": 6274.37,
+      "cal_tau_5pct": 0.449262,
+      "cal_strangers_accepted": "7/148 (4.73%)",
+      "cal_known_rejected": "13/309 (4.21%)",
+      "cal_correct_id": "293/309 (94.82%)",
+      "cal_misid": "3/309 (0.97%)",
+      "cal_1pct_known_rejected": "83/309 (26.86%)",
+      "cal_1pct_correct_id": "226/309 (73.14%)",
+      "cal_10pct_known_rejected": "11/309 (3.56%)",
+      "cal_10pct_correct_id": "295/309 (95.47%)",
+      "export_max_feature_abs_err": 2.31e-07,
+      "export_max_norm_err": 2.384e-07,
+      "export_top5_agreement": 1.0,
+      "export_passed": true,
+      "onnx_bytes": 83383853,
+      "onnx_sha256": "0ead801573b5b72b7525fe9f2f54f7a2181ba317e0fa31ed0fcc3d9a77442ab7",
+      "onnx_model_version": "cv3-r18-best-0ead801573b5",
+      "cpu_1t_p50_ms": 194.985,
+      "cpu_2t_p50_ms": 152.17,
+      "cpu_4t_p50_ms": 187.966,
+      "final_official_std_best": {
+        "rank1": 0.9269596199524941,
+        "rank5": 0.9744655581947743,
+        "rank10": 0.9836698337292161,
+        "mAP": 0.823625544451282
+      },
+      "final_official_std_baseline": {
+        "rank1": 0.11045130641330166,
+        "rank5": 0.2253562945368171,
+        "rank10": 0.2832541567695962,
+        "mAP": 0.03347570925452201
+      },
+      "final_official_open_matched_k3_best": {
+        "threshold": 0.44926226139068604,
+        "strangers_total": 1131,
+        "strangers_accepted_count": 105,
+        "strangers_accepted_rate": 0.09283819628647215,
+        "known_total": 358,
+        "known_rejected_count": 31,
+        "known_rejected_rate": 0.08659217877094973,
+        "known_misidentified_count": 2,
+        "known_misidentified_rate": 0.00558659217877095,
+        "correct_identification_count": 325,
+        "correct_identification_rate": 0.9078212290502793,
+        "review_queue_false_links": 107,
+        "bootstrap_95": {
+          "n_bootstrap": 1000,
+          "seed": 44,
+          "stranger_pids": 250,
+          "known_pids": 273,
+          "strangers_accepted_rate_ci95": [
+            0.07274200340624437,
+            0.11255411255411256
+          ],
+          "known_rejected_rate_ci95": [
+            0.05897729064816275,
+            0.11966945996275605
+          ],
+          "known_misidentified_rate_ci95": [
+            0.0,
+            0.014654385964912248
+          ],
+          "correct_identification_rate_ci95": [
+            0.8714948639394485,
+            0.9362332891725882
+          ]
+        }
+      },
+      "final_official_open_primary_k3_best": {
+        "threshold": 0.44926226139068604,
+        "strangers_total": 1131,
+        "strangers_accepted_count": 459,
+        "strangers_accepted_rate": 0.40583554376657827,
+        "known_total": 2237,
+        "known_rejected_count": 136,
+        "known_rejected_rate": 0.06079570853822083,
+        "known_misidentified_count": 96,
+        "known_misidentified_rate": 0.042914617791685296,
+        "correct_identification_count": 2005,
+        "correct_identification_rate": 0.8962896736700938,
+        "review_queue_false_links": 555,
+        "bootstrap_95": {
+          "n_bootstrap": 1000,
+          "seed": 44,
+          "stranger_pids": 250,
+          "known_pids": 500,
+          "strangers_accepted_rate_ci95": [
+            0.35989088833549,
+            0.4526318186175822
+          ],
+          "known_rejected_rate_ci95": [
+            0.049207686061651205,
+            0.07251059789582778
+          ],
+          "known_misidentified_rate_ci95": [
+            0.03352704514975414,
+            0.053006925811166804
+          ],
+          "correct_identification_rate_ci95": [
+            0.8806890356263543,
+            0.9109314028742743
+          ]
+        }
+      },
+      "commit_sha": "b924436",
+      "diagnosis": "FINAL SEALED EVALUATION COMPLETE. Exact reproduction of exp17 winner (91.82% sel mAP, 91.85% flip diag; cal 5% tau=0.449262 -> 4.21% rej / 94.82% correct / 0.97% misID!). Official Market-1501 full gallery (3,368q x 19,732g, zero reranking, 551/751 fit IDs): Rank-1=92.70%, Rank-5=97.45%, Rank-10=98.37%, mAP=82.36% (vs ImageNet R18 baseline 11.05% R1 / 3.35% mAP). Matched-size open-set k=3: 90.78% correct, 8.66% rej, 0.56% misID, 9.28% strangers. Primary 500-target/cam open-set k=3: 89.63% correct, 6.08% rej, 4.29% misID, 40.58% strangers (gallery-size scaling). ONNX binary (83.38 MB, sha256 0ead801573b5...) packaged on Kaggle in cv3_output_bundle.zip (119.0 MB); not downloadable on this VM due to storage.googleapis.com egress block."
     }
-  ]
+  ],
+  "status": "completed",
+  "note_budget": "total_gpu_seconds_used counts GPU-active runtime through release/frozen.json freeze (24.592 h / 25.00 h). Final sealed CPU ONNX eval/errors/bench/zip added ~46 min of CPU-only wall time (~25.36 h cumulative wall clock)."
 }

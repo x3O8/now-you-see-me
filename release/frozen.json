@@ -1,6 +1,6 @@
 {
   "schema_version": "cv3-frozen-manifest-v1",
-  "frozen_at_utc": "2026-12-23T18:15:35.567821+00:00",
+  "frozen_at_utc": "2026-12-24T23:22:36.582625+00:00",
   "active_model": "best",
   "preprocess_spec": {
     "version": "cv3-r18-prep-v1",
@@ -79,20 +79,20 @@
       "calibration_correct_identification_rate": 0.012944983818770227
     },
     "best": {
-      "model_version": "cv3-r18-best-33bb0b307ddf",
+      "model_version": "cv3-r18-best-0ead801573b5",
       "onnx_file": "best.onnx",
-      "onnx_sha256": "33bb0b307ddf9ded77558a0ded3d2339c0b1b8c0c2d68d9cb2bf51849ac82f1e",
-      "size_bytes": 44698088,
+      "onnx_sha256": "0ead801573b5b72b7525fe9f2f54f7a2181ba317e0fa31ed0fcc3d9a77442ab7",
+      "size_bytes": 83383853,
       "precision": "FP32",
       "embedding_dim": 512,
       "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
-      "distance_limit": 0.15146350860595703,
+      "distance_limit": 0.44926226139068604,
       "policy_budget": 0.05,
       "budget_fallback_reject_all": false,
       "calibration_strangers_accepted_rate": 0.0472972972972973,
-      "calibration_known_rejected_rate": 0.8058252427184466,
-      "calibration_known_misidentified_rate": 0.012944983818770227,
-      "calibration_correct_identification_rate": 0.18122977346278318
+      "calibration_known_rejected_rate": 0.042071197411003236,
+      "calibration_known_misidentified_rate": 0.009708737864077669,
+      "calibration_correct_identification_rate": 0.948220064724919
     }
   }
 }

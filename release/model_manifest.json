@@ -45,20 +45,27 @@
       }
     },
     "best": {
-      "model_version": "cv3-r18-best-33bb0b307ddf",
+      "model_version": "cv3-r18-best-0ead801573b5",
       "onnx_file": "best.onnx",
-      "sha256": "33bb0b307ddf9ded77558a0ded3d2339c0b1b8c0c2d68d9cb2bf51849ac82f1e",
-      "size_bytes": 44698088,
+      "sha256": "0ead801573b5b72b7525fe9f2f54f7a2181ba317e0fa31ed0fcc3d9a77442ab7",
+      "size_bytes": 83383853,
       "precision": "FP32",
       "embedding_dim": 512,
       "opset": 17,
       "preprocess_hash": "e2496dbc422a8da26b086fc289c8eb46b2db618d3421294b0f3e21015ccf2261",
       "parity_passed": true,
       "meta": {
-        "source": "fine-tuned resnet18 (CE + batch-hard triplet)",
-        "checkpoint_epoch": 12,
-        "selection_map": 0.5752290355907943,
-        "selection_rank1": 0.7283236994219653,
+        "source": "fine-tuned efficientnet_v2_s BoT (pooling=gem, parts=0, flip_tta=True, BNNeck + metric loss)",
+        "arch": "efficientnet_v2_s",
+        "last_stride": 1,
+        "use_bnneck": true,
+        "pooling": "gem",
+        "ibn_a": false,
+        "part_stripes": 0,
+        "flip_tta": true,
+        "checkpoint_epoch": 70,
+        "selection_map": 0.9181850539281026,
+        "selection_rank1": 0.9653179190751445,
         "seed": 42
       }
     }
